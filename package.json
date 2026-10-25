@@ -1,0 +1,64 @@
+{
+  "name": "@runonflux/flux-cloud",
+  "version": "0.1.0",
+  "description": "Client for the Flux decentralized cloud: plan, sign, pay for and follow app deployments through the FluxOS API and a Flux explorer.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test --import tsx test/*.test.ts",
+    "prepublishOnly": "yarn type-check && yarn lint && yarn format:check && yarn build && yarn test"
+  },
+  "keywords": [
+    "flux",
+    "fluxcloud",
+    "runonflux",
+    "decentralized-cloud",
+    "deploy"
+  ],
+  "dependencies": {
+    "@runonflux/flux-spec": "link:../flux-spec/packages/spec",
+    "@runonflux/flux-spec-backend": "link:../flux-spec/packages/spec-backend",
+    "@runonflux/flux-spec-crypto": "link:../flux-spec/packages/spec-crypto",
+    "@runonflux/flux-spec-policy": "link:../flux-spec/packages/spec-policy",
+    "@runonflux/utxo-lib": "1.0.5",
+    "bitcoinjs-message": "2.2.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.13.4",
+    "eslint": "10.10.0",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.6",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.70.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "resolutions": {
+    "@runonflux/flux-spec": "link:../flux-spec/packages/spec",
+    "@runonflux/flux-region-map": "link:../flux-spec/packages/region-map"
+  }
+}

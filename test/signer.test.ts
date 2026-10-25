@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  generateIdentity,
+  identityFromWif,
+  ownerSignerFromWif,
+  signMessage,
+  verifyMessage,
+} from '../src/signer.js';
+import { createSession, currentSession } from '../src/session.js';
+
+test('a generated identity derives both a Flux ID and a Flux address from one key', () => {
+  const id = generateIdentity();
+  assert.match(id.zelid, /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/);
+  assert.match(id.fluxAddress, /^t1[1-9A-HJ-NP-Za-km-z]{33}$/);
+  assert.equal(identityFromWif(id.wif).zelid, id.zelid);
+  assert.equal(identityFromWif(id.wif).fluxAddress, id.fluxAddress);
+});
+
+test('signatures verify against the Flux ID with the Bitcoin message scheme', () => {
+  const id = generateIdentity();
+  const signature = signMessage('hello flux', id.wif);
+  assert.equal(verifyMessage('hello flux', id.zelid, signature), true);
+  assert.equal(verifyMessage('hello flux!', id.zelid, signature), false);
+});
+
+test('an owner signer signs as its Flux ID', async () => {
+  const id = generateIdentity();
+  const owner = ownerSignerFromWif(id.wif);
+  assert.equal(owner.fluxId, id.zelid);
+  assert.equal(verifyMessage('hello flux', id.zelid, await owner.signMessage('hello flux')), true);
+});
+
+test('a self-issued session satisfies the FluxOS phrase rules', async () => {
+  const id = generateIdentity();
+  const session = await createSession(ownerSignerFromWif(id.wif));
+  assert.equal(session.zelid, id.zelid);
+  assert.ok(session.loginPhrase.length >= 40 && session.loginPhrase.length <= 70);
+  const stamp = Number(session.loginPhrase.slice(0, 13));
+  assert.ok(Math.abs(Date.now() - stamp) < 5000);
+  assert.equal(verifyMessage(session.loginPhrase, id.zelid, session.signature), true);
+});
+
+test('a signer keeps one session, and another signer gets its own', async () => {
+  const owner = ownerSignerFromWif(generateIdentity().wif);
+  const other = ownerSignerFromWif(generateIdentity().wif);
+  const first = await currentSession(owner);
+  assert.equal(await currentSession(owner), first);
+  assert.notEqual((await currentSession(other)).zelid, first.zelid);
+});
+
+test('an invalid WIF is rejected with a clear error', () => {
+  assert.throws(() => identityFromWif('not-a-key'), /Not a valid WIF/);
+});
