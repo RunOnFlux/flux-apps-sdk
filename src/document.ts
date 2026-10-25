@@ -7,7 +7,9 @@ export interface SpecDocument {
   name: string;
   version: number;
   owner: string;
-  [field: string]: unknown;
+  /** A v1-v8 term, in blocks. */
+  expire?: unknown;
+  instances?: unknown;
 }
 
 /** A published specification: the document, with the hash and height of the message that registered it. */
