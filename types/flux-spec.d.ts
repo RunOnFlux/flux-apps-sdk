@@ -86,6 +86,8 @@ declare module '@runonflux/flux-spec' {
     serialize(): Record<string, unknown>;
     /** The update that ends this app; throws for a version that cannot express one. */
     cancellation(): AppSpec;
+    /** How a sealed spec's cleartext is handed to a viewer: one of VIEW_MECHANISM. Undefined on a cleartext spec. */
+    readonly viewMechanism?: string;
   }
 
   export interface AppSpecClass {
@@ -111,6 +113,24 @@ declare module '@runonflux/flux-spec' {
   export class CryptoProvider {
     encrypt(plaintext: Uint8Array, aad?: Uint8Array): Promise<unknown>;
   }
+
+  /** An HPKE-sealed payload as it crosses the wire. */
+  export class TransportEnvelope {
+    static fromJSON(obj: unknown): TransportEnvelope;
+    toJSON(): Record<string, string>;
+  }
+
+  /** The `info` a node seals an app's view under. */
+  export const SPEC_VIEW_INFO: string;
+  /** The AAD a node binds an app's view to: its name and the unix milliseconds it was sealed. */
+  export function buildSpecViewAad(fields: { appName: string; timestamp: number }): Uint8Array;
+  /** The text an app's owner signs to let a node seal the app's view to `publicKey`. */
+  export function buildViewerKeyMessage(fields: {
+    appName: string;
+    publicKey: Uint8Array;
+    /** Unix seconds. */
+    timestamp: number;
+  }): string;
 }
 
 declare module '@runonflux/flux-spec-backend' {
@@ -133,6 +153,12 @@ declare module '@runonflux/flux-spec-backend' {
 
   export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
 
+  /** The ways a sealed spec's cleartext is handed to a viewer. */
+  export const VIEW_MECHANISM: {
+    readonly HPKE_VIEW: string;
+    readonly ENTERPRISE_KEY: string;
+  };
+
   /** Whether `signature` (base64) is `address`'s signature over `message`, as every node checks it. */
   export function verifyBtcMessage(
     message: string,
@@ -146,7 +172,7 @@ declare module '@runonflux/flux-spec-backend' {
 }
 
 declare module '@runonflux/flux-spec-crypto' {
-  import type { CryptoProvider } from '@runonflux/flux-spec';
+  import type { CryptoProvider, TransportEnvelope } from '@runonflux/flux-spec';
 
   /** A mainnet WIF's private key, and whether its address is of the compressed public key. */
   export function privateKeyFromWif(wif: string): { privateKey: Uint8Array; compressed: boolean };
@@ -156,6 +182,14 @@ declare module '@runonflux/flux-spec-crypto' {
     privateKey: Uint8Array,
     options?: { compressed?: boolean },
   ): string;
+
+  /** A viewer's throwaway X25519 key pair, and the opening of what a node seals to it. */
+  export class HpkeTransportProvider {
+    static create(): Promise<HpkeTransportProvider>;
+    /** 32 bytes, a fresh copy. */
+    readonly publicKey: Uint8Array;
+    open(args: { envelope: TransportEnvelope; aad: Uint8Array; info: string }): Promise<Uint8Array>;
+  }
 
   /** Seals a v8 enterprise spec to a node's RSA public key for one owner and app. */
   export class EnterpriseSealProvider extends CryptoProvider {

@@ -21,17 +21,18 @@ import {
   ValidationPurpose,
   appPaymentAddress,
   buildSignaturePayload,
+  type AppSpec,
   type AppSpecClass,
   type Chain,
 } from '@runonflux/flux-spec';
-import { deserializeSpec } from '@runonflux/flux-spec-backend';
+import { RegisteredSpec, VIEW_MECHANISM, deserializeSpec } from '@runonflux/flux-spec-backend';
 import type { FluxCloudSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
 import type { PublishedSpec, SpecDocument } from './document.js';
 import { Explorer, draftPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
 import { FluxClient, findHealthyNodes, type HealthyNode } from './fluxapi.js';
 import { currentSession } from './session.js';
-import { appPublicKey, sealPrivateSpec } from './enterprise.js';
+import { appPublicKey, fetchPrivateSpec, fetchSpecView, sealPrivateSpec } from './enterprise.js';
 import {
   consensusMinimumFlux,
   quoteFromNetwork,
@@ -166,6 +167,66 @@ function isNodeSideFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /Unavailable|still reconciling|ECONNRESET|ECONNREFUSED|timeout|timed out|HTTP 5\d\d|fetch failed/i.test(
     message,
+  );
+}
+
+/** How an owner reads a sealed spec back from a node, for each way flux-spec says one is viewed. */
+const VIEWERS: Record<
+  string,
+  (node: FluxClient, owner: OwnerSigner, published: PublishedSpec) => Promise<object>
+> = {
+  [VIEW_MECHANISM.ENTERPRISE_KEY]: async (node, owner, published) => {
+    const session = await currentSession(owner);
+    const { compose, contacts } = await fetchPrivateSpec(
+      node,
+      session,
+      published.owner,
+      published.name,
+    );
+    return { ...published, compose, contacts, enterprise: '' };
+  },
+  [VIEW_MECHANISM.HPKE_VIEW]: async (node, owner, published) =>
+    fetchSpecView(node, await currentSession(owner), owner, published.name),
+};
+
+/**
+ * A published specification in the clear, as its owner reads it. A cleartext
+ * one is read as published. A sealed one is opened by an ArcaneOS node and
+ * handed back over the channel its sealed form names (`viewMechanism`); only
+ * the app's owner can ask.
+ */
+export async function openPublishedSpec(
+  settings: FluxCloudSettings,
+  owner: OwnerSigner,
+  published: PublishedSpec,
+  log: (m: string) => void = () => {},
+): Promise<AppSpec> {
+  const registered = RegisteredSpec.deserialize(published, { chain: settings.chain });
+  if (!registered.isEncrypted) return registered.spec;
+  const mechanism = registered.spec.viewMechanism;
+  const view = mechanism === undefined ? undefined : VIEWERS[mechanism];
+  if (!view) {
+    throw new Error(
+      `${published.name} is sealed for viewing by ${String(mechanism)}, which flux-cloud cannot open.`,
+    );
+  }
+
+  let lastError: unknown;
+  for (const source of await selectNodes(settings, { arcane: true, log })) {
+    for (const node of await source()) {
+      try {
+        return deserializeSpec(await view(node, owner, published), { chain: settings.chain });
+      } catch (error) {
+        lastError = error;
+        if (!isNodeSideFailure(error)) throw error;
+        log(
+          `${node.baseUrl} could not open ${published.name} (${(error as Error).message}), trying another node`,
+        );
+      }
+    }
+  }
+  throw new Error(
+    `No node could open ${published.name}: ${lastError instanceof Error ? lastError.message : String(lastError)}. Try again in a minute.`,
   );
 }
 
