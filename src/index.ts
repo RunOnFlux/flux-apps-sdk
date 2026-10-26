@@ -7,7 +7,6 @@ export {
   identityFromWif,
   generateIdentity,
   signMessage,
-  verifyMessage,
 } from './signer.js';
 export type { Session } from './session.js';
 export { createSession, currentSession } from './session.js';

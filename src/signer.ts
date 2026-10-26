@@ -15,7 +15,7 @@
  */
 
 import utxolib from '@runonflux/utxo-lib';
-import bitcoinMessage from 'bitcoinjs-message';
+import { privateKeyFromWif, signBtcMessage } from '@runonflux/flux-spec-crypto';
 
 export interface OwnerSigner {
   /** The Flux ID (ZelID) that owns the app: a Bitcoin-style address ("1..."). */
@@ -74,20 +74,12 @@ export function generateIdentity(): Identity {
 }
 
 /**
- * Standard Bitcoin signed-message signature, base64. This is what FluxOS
- * `signatureVerifier.verifySignature` checks for a "1..." owner.
+ * Standard Bitcoin signed-message signature, base64: flux-spec-crypto's
+ * `signBtcMessage`, the form FluxOS checks for a "1..." owner.
  */
 export function signMessage(message: string, wif: string): string {
-  const pair = keyPairFromWif(wif);
-  return bitcoinMessage.sign(message, pair.d.toBuffer(32), pair.compressed).toString('base64');
-}
-
-export function verifyMessage(message: string, zelid: string, signature: string): boolean {
-  try {
-    return bitcoinMessage.verify(message, zelid, signature);
-  } catch {
-    return false;
-  }
+  const { privateKey, compressed } = privateKeyFromWif(wif);
+  return signBtcMessage(message, privateKey, { compressed });
 }
 
 /** An owner signer for a key the caller holds. */

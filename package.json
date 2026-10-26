@@ -41,8 +41,7 @@
     "@runonflux/flux-spec-backend": "link:../flux-spec/packages/spec-backend",
     "@runonflux/flux-spec-crypto": "link:../flux-spec/packages/spec-crypto",
     "@runonflux/flux-spec-policy": "link:../flux-spec/packages/spec-policy",
-    "@runonflux/utxo-lib": "1.0.5",
-    "bitcoinjs-message": "2.2.0"
+    "@runonflux/utxo-lib": "1.0.5"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

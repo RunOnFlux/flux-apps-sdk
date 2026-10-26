@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { verifyBtcMessage } from '@runonflux/flux-spec-backend';
 import {
   generateIdentity,
   identityFromWif,
   ownerSignerFromWif,
   signMessage,
-  verifyMessage,
 } from '../src/signer.js';
 import { createSession, currentSession } from '../src/session.js';
 
@@ -17,18 +17,21 @@ test('a generated identity derives both a Flux ID and a Flux address from one ke
   assert.equal(identityFromWif(id.wif).fluxAddress, id.fluxAddress);
 });
 
-test('signatures verify against the Flux ID with the Bitcoin message scheme', () => {
+test('signatures verify against the Flux ID as every node checks them', async () => {
   const id = generateIdentity();
   const signature = signMessage('hello flux', id.wif);
-  assert.equal(verifyMessage('hello flux', id.zelid, signature), true);
-  assert.equal(verifyMessage('hello flux!', id.zelid, signature), false);
+  assert.equal(await verifyBtcMessage('hello flux', id.zelid, signature), true);
+  assert.equal(await verifyBtcMessage('hello flux!', id.zelid, signature), false);
 });
 
 test('an owner signer signs as its Flux ID', async () => {
   const id = generateIdentity();
   const owner = ownerSignerFromWif(id.wif);
   assert.equal(owner.fluxId, id.zelid);
-  assert.equal(verifyMessage('hello flux', id.zelid, await owner.signMessage('hello flux')), true);
+  assert.equal(
+    await verifyBtcMessage('hello flux', id.zelid, await owner.signMessage('hello flux')),
+    true,
+  );
 });
 
 test('a self-issued session satisfies the FluxOS phrase rules', async () => {
@@ -38,7 +41,7 @@ test('a self-issued session satisfies the FluxOS phrase rules', async () => {
   assert.ok(session.loginPhrase.length >= 40 && session.loginPhrase.length <= 70);
   const stamp = Number(session.loginPhrase.slice(0, 13));
   assert.ok(Math.abs(Date.now() - stamp) < 5000);
-  assert.equal(verifyMessage(session.loginPhrase, id.zelid, session.signature), true);
+  assert.equal(await verifyBtcMessage(session.loginPhrase, id.zelid, session.signature), true);
 });
 
 test('a signer keeps one session, and another signer gets its own', async () => {

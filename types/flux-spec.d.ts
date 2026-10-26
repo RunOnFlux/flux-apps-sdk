@@ -133,6 +133,13 @@ declare module '@runonflux/flux-spec-backend' {
 
   export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
 
+  /** Whether `signature` (base64) is `address`'s signature over `message`, as every node checks it. */
+  export function verifyBtcMessage(
+    message: string,
+    address: string,
+    signature: string,
+  ): Promise<boolean>;
+
   export const SealedSpecV8: {
     fromSpec(spec: AppSpec, cryptoProvider: CryptoProvider): Promise<AppSpec>;
   };
@@ -140,6 +147,15 @@ declare module '@runonflux/flux-spec-backend' {
 
 declare module '@runonflux/flux-spec-crypto' {
   import type { CryptoProvider } from '@runonflux/flux-spec';
+
+  /** A mainnet WIF's private key, and whether its address is of the compressed public key. */
+  export function privateKeyFromWif(wif: string): { privateKey: Uint8Array; compressed: boolean };
+  /** A Bitcoin-format message signature, base64, over flux-spec's digest. */
+  export function signBtcMessage(
+    message: string,
+    privateKey: Uint8Array,
+    options?: { compressed?: boolean },
+  ): string;
 
   /** Seals a v8 enterprise spec to a node's RSA public key for one owner and app. */
   export class EnterpriseSealProvider extends CryptoProvider {
