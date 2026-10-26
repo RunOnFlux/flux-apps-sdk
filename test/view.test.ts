@@ -10,7 +10,6 @@ import {
   privateDecrypt,
   randomBytes,
 } from 'node:crypto';
-import { Aes256Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from '@hpke/core';
 import {
   FluxAppSpecBase,
   SPEC_VIEW_INFO,
@@ -21,6 +20,7 @@ import {
   canonicalJson,
 } from '@runonflux/flux-spec';
 import { RegisteredSpec, SealedSpecV9, verifyBtcMessage } from '@runonflux/flux-spec-backend';
+import { sealView } from '@runonflux/flux-spec-crypto';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
@@ -79,28 +79,6 @@ const v9Doc = (): SpecDocument =>
   }) as SpecDocument;
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const hpke = () =>
-  new CipherSuite({
-    kem: new DhkemX25519HkdfSha256(),
-    kdf: new HkdfSha256(),
-    aead: new Aes256Gcm(),
-  });
-
-/** FluxOSTransportProvider.sealToKey: HPKE single-shot toward the viewer's key. */
-async function sealView(plaintext: Uint8Array, aad: Uint8Array, viewerKey: Uint8Array) {
-  const suite = hpke();
-  const sender = await suite.createSenderContext({
-    recipientPublicKey: await suite.kem.deserializePublicKey(viewerKey),
-    info: encode(SPEC_VIEW_INFO),
-  });
-  const ciphertext = new Uint8Array(await sender.seal(plaintext, aad));
-  return {
-    algorithm: 'HPKE-X25519-HKDF-SHA256-AES256GCM',
-    encapsulatedKey: Buffer.from(sender.enc).toString('base64'),
-    ciphertext: Buffer.from(ciphertext).toString('base64'),
-  };
-}
-
 interface NodeOptions {
   /** Private reads still to answer with HTTP 503; nodes given the same object share the count. */
   busy?: { reads: number };
@@ -174,11 +152,14 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
         registered.spec as unknown as { decrypt(p: unknown): Promise<{ toCanonical(): unknown }> }
       ).decrypt(v9Storage);
       const timestamp = Date.now();
-      const sealed = await sealView(
-        encode(canonical(opened)),
-        buildSpecViewAad({ appName: options.viewOf ?? record.name, timestamp }),
-        viewer.publicKey,
-      );
+      const sealed = (
+        await sealView({
+          plaintext: encode(canonical(opened)),
+          aad: buildSpecViewAad({ appName: options.viewOf ?? record.name, timestamp }),
+          publicKey: viewer.publicKey,
+          info: SPEC_VIEW_INFO,
+        })
+      ).toJSON();
       const reply: { appName: string; timestamp: number; transportEncrypted?: unknown } = {
         appName: options.viewOf ?? record.name,
         timestamp,

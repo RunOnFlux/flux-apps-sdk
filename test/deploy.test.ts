@@ -11,7 +11,9 @@ import {
   randomBytes,
 } from 'node:crypto';
 import utxolib from '@runonflux/utxo-lib';
+import { TransportEnvelope, buildTransportAad } from '@runonflux/flux-spec';
 import { deserializeSpec } from '@runonflux/flux-spec-backend';
+import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { execute, plan, type Signers } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
 import type { FluxCloudSettings } from '../src/settings.js';
@@ -40,6 +42,8 @@ interface UnifiedNode {
   usd?: number | null;
   /** The latest block time the payment can be mined at, for a message signed at `timestamp`. */
   payBy?: (timestamp: number) => number;
+  /** The ArcaneOS node's transport key: it offers it attested, and opens what is sealed to it. */
+  transport?: TestTransportNode;
 }
 
 const HEIGHT = 2900000;
@@ -67,6 +71,8 @@ async function fakeNode(
   const coinsAsked: string[] = [];
   const registered: Array<{ url: string; body: Message; zelidauth: string | undefined }> = [];
   const routes: string[] = [];
+  const sent: string[] = [];
+  const opened: Array<Record<string, unknown>> = [];
   const quoted: Message[] = [];
   const unwrap = (wrapped: Buffer) =>
     Buffer.from(
@@ -99,7 +105,22 @@ async function fakeNode(
   const read = async (req: IncomingMessage) => {
     let text = '';
     for await (const chunk of req) text += chunk;
+    if (text) sent.push(text);
     return text ? (JSON.parse(text) as AppSpec) : undefined;
+  };
+  /** A sealed message's spec, opened as an ArcaneOS node opens it. */
+  const openSealed = async (message: Message) => {
+    const sealed = message.appSpecification as { transportEncrypted?: unknown };
+    if (!unified.transport || !sealed.transportEncrypted) return;
+    const plaintext = await unified.transport.open({
+      envelope: TransportEnvelope.fromJSON(sealed.transportEncrypted),
+      aad: buildTransportAad({
+        contentHash: message.contentHash!,
+        timestamp: message.timestamp,
+        type: message.type,
+      }),
+    });
+    opened.push(JSON.parse(new TextDecoder().decode(plaintext)) as Record<string, unknown>);
   };
   const server = createHttpServer(async (req, res) => {
     const url = req.url ?? '';
@@ -114,6 +135,7 @@ async function fakeNode(
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ...payload, meta: { requestId: 'r' } }));
     };
+    if (url.startsWith('/v2/')) await openSealed(body as unknown as Message);
     if (url === '/v2/apps/verifications') {
       verified.push((body as unknown as Message).appSpecification as AppSpec);
       return v2(200, { data: { appSpecification: (body as unknown as Message).appSpecification } });
@@ -145,6 +167,16 @@ async function fakeNode(
         zelidauth: req.headers.zelidauth as string,
       });
       return reply(MESSAGE_HASH);
+    }
+    if (url.startsWith('/apps/transportpubkey/') && unified.transport) {
+      const { pathname, searchParams } = new URL(url, 'http://node');
+      return reply({
+        status: 'ok',
+        ...unified.transport.offer({
+          appName: decodeURIComponent(pathname.split('/').pop()!),
+          fluxID: searchParams.get('fluxid')!,
+        }),
+      });
     }
     if (url.startsWith('/apps/transportpubkey/')) {
       return reply({
@@ -213,14 +245,16 @@ async function fakeNode(
     registered,
     quoted,
     routes,
+    sent,
+    opened,
     open,
     close: () => new Promise((r) => server.close(r)),
   };
 }
 
-function settingsFor(base: string): FluxCloudSettings {
+function settingsFor(base: string, chain = MAINNET): FluxCloudSettings {
   return {
-    chain: MAINNET,
+    chain,
     apiUrl: base,
     nodeUrl: base,
     explorerUrls: [base],
@@ -539,6 +573,41 @@ test('a private v9 spec is not sent to a transport key the network did not attes
     );
     assert.equal(node.verified.length, 0);
     assert.equal(node.quoted.length, 0);
+  } finally {
+    await node.close();
+  }
+});
+
+test("a private v9 spec reaches the node only sealed to its attested key, opens there to the owner's spec, and is paid", async () => {
+  const transport = await TestTransportNode.create({ name: 'cloud-test' });
+  const node = await unifiedNode({ fee: '123456789', transport });
+  const MARKER = 'registryuser:hunter2';
+  const secret = v9App() as unknown as { components: { web: Record<string, unknown> } };
+  secret.components.web.imageAuth = MARKER;
+  try {
+    const settings = settingsFor(node.base, transport.chain);
+    const prepared = await plan(settings, signers, secret as unknown as AppSpec, { private: true });
+    await execute(settings, signers, prepared);
+
+    const [{ url, body }] = node.registered as [{ url: string; body: Message }];
+    assert.equal(url, '/v2/apps/submissions');
+    assert.deepEqual(Object.keys(body.appSpecification), ['name', 'owner', 'transportEncrypted']);
+    assert.ok(node.sent.length > 0);
+    for (const text of node.sent)
+      assert.equal(text.includes(MARKER), false, 'nothing private in the clear');
+
+    // Verified, quoted at plan and at execute, and submitted: each opened by the
+    // node to the owner's spec, under the fields its message carries.
+    assert.equal(node.opened.length, 4);
+    for (const spec of node.opened) {
+      assert.equal(spec.name, 'vault9');
+      assert.equal(spec.owner, OWNER.zelid);
+      assert.equal((spec.components as { web: { imageAuth: string } }).web.imageAuth, MARKER);
+    }
+
+    const network = utxolib.networks.flux;
+    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, network).outs;
+    assert.equal(outs[0]!.value, 123456789);
   } finally {
     await node.close();
   }
