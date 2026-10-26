@@ -481,13 +481,13 @@ test('a plan holds no signed time: its message is stamped when it is executed', 
   }
 });
 
-test('a price above maxFlux is refused before anything is signed or paid', async () => {
+test('a price that with the fee comes to more than maxFlux is refused before anything is signed or paid', async () => {
   const node = await unifiedNode({ fee: '123456789' });
   try {
     const prepared = await plan(settingsFor(node.base), signers, v9App());
     await assert.rejects(
-      execute(settingsFor(node.base), signers, prepared, undefined, { maxFlux: 1 }),
-      /costs 1\.23456789 FLUX, more than the 1 FLUX allowed; nothing was signed or paid/,
+      execute(settingsFor(node.base), signers, prepared, undefined, { maxFlux: 1.235 }),
+      /costs about 1\.23556789 FLUX with the fee, more than the 1\.235 FLUX allowed; nothing was signed or paid/,
     );
     assert.equal(node.registered.length, 0);
     assert.equal(node.broadcast.length, 0);

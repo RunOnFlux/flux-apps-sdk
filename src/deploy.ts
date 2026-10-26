@@ -535,7 +535,8 @@ export interface DeployResult {
 /**
  * Stamp the message's time, build and seal it, price it at that time, then
  * sign, submit and pay it. Spends FLUX. Refuses, before anything is signed,
- * a price above `maxFlux`.
+ * a price that with the transaction fee allowance comes to more than
+ * `maxFlux`, the figure a plan reports as `requiredFlux`.
  */
 export async function execute(
   settings: FluxCloudSettings,
@@ -585,9 +586,10 @@ export async function execute(
     paidUsd = prepared.quote.usd;
   }
   const payFlux = toFlux(amountSat);
-  if (options.maxFlux !== null && options.maxFlux !== undefined && payFlux > options.maxFlux) {
+  const requiredFlux = toFlux(amountSat + FEE_ALLOWANCE_SAT);
+  if (options.maxFlux !== null && options.maxFlux !== undefined && requiredFlux > options.maxFlux) {
     throw new Error(
-      `Deploying costs ${payFlux} FLUX, more than the ${options.maxFlux} FLUX allowed; nothing was signed or paid.`,
+      `Deploying costs about ${requiredFlux} FLUX with the fee, more than the ${options.maxFlux} FLUX allowed; nothing was signed or paid.`,
     );
   }
 

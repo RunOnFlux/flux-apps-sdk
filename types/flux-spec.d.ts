@@ -245,10 +245,6 @@ declare module '@runonflux/flux-spec-backend' {
     address: string,
     signature: string,
   ): Promise<boolean>;
-
-  export const SealedSpecV8: {
-    fromSpec(spec: AppSpec, cryptoProvider: CryptoProvider): Promise<AppSpec>;
-  };
 }
 
 declare module '@runonflux/flux-spec-crypto' {
