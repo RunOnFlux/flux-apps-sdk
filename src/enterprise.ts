@@ -3,9 +3,9 @@
  *
  * A v8 enterprise app publishes an empty `compose` and carries the real
  * components and contacts sealed to a node key for that owner and app.
- * flux-spec owns the format: a private spec is written as
- * `SealedSpecV8.fromSpec(spec, EnterpriseSealProvider)`. Only ArcaneOS nodes
- * hold the private half, so only they can validate, accept or open one.
+ * flux-spec owns the format: a private spec is an OpenedSpec, sealed as its
+ * message is built (deploy.ts). Only ArcaneOS nodes hold the private half, so
+ * only they can validate, accept or open one.
  *
  * Its owner reads one back from an ArcaneOS node over the channel its sealed
  * form names: `fetchPrivateSpec` (enterprise key) has the node re-encrypt the
@@ -26,14 +26,11 @@ import {
   TransportEnvelope,
   buildSpecViewAad,
   buildViewerKeyMessage,
-  type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
-import { SealedSpecV8 } from '@runonflux/flux-spec-backend';
-import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
+import { HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxClient } from './fluxapi.js';
 import type { Session } from './session.js';
 import type { OwnerSigner } from './signer.js';
-import type { SpecDocument } from './document.js';
 
 /** What a v8 private app keeps sealed: its components and contacts. */
 export interface PrivateContent {
@@ -55,13 +52,6 @@ export function appPublicKey(
   name: string,
 ): Promise<string> {
   return node.post<string>('/apps/getpublickey', { owner, name }, { session, timeoutMs: 60000 });
-}
-
-/** A cleartext spec sealed to `publicKey`: the private document its owner signs. */
-export async function sealPrivateSpec(spec: DomainSpec, publicKey: string): Promise<SpecDocument> {
-  const sealer = await EnterpriseSealProvider.fromPublicKey(publicKey);
-  const sealed = await SealedSpecV8.fromSpec(spec, sealer);
-  return sealed.serialize() as unknown as SpecDocument;
 }
 
 /**

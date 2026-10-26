@@ -1,4 +1,5 @@
-import { Chain } from '@runonflux/flux-spec';
+import { Chain, OpenedSpec, ValidationPurpose } from '@runonflux/flux-spec';
+import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
 import type { SpecDocument } from '../src/document.js';
 
 export const MAINNET = Chain.named('main');
@@ -50,5 +51,22 @@ export function v8App({
     nodes: [],
     staticip: false,
     enterprise: '',
+  };
+}
+
+/** A v8 document as its private app is published: sealed by flux-spec to the node key `pem`. */
+export async function sealedV8(
+  doc: SpecDocument,
+  pem: string,
+): Promise<SpecDocument & { compose: unknown[]; contacts: unknown[]; enterprise: string }> {
+  const opened = OpenedSpec.fromSubmission(doc, {
+    purpose: ValidationPurpose.REGISTRATION,
+    chain: MAINNET,
+  });
+  const sealed = await opened.seal(await EnterpriseSealProvider.fromPublicKey(pem));
+  return sealed.serialize() as unknown as SpecDocument & {
+    compose: unknown[];
+    contacts: unknown[];
+    enterprise: string;
   };
 }

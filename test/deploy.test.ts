@@ -22,6 +22,26 @@ type AppSpec = SpecDocument & { compose: Array<Record<string, unknown>>; enterpr
 const signedForm = (spec: SpecDocument): AppSpec =>
   deserializeSpec(spec, { chain: MAINNET }).toCanonical() as unknown as AppSpec;
 
+/** A message as a node's verify, quote and submission routes take it. */
+interface Message {
+  type: string;
+  version: number;
+  appSpecification: Record<string, unknown>;
+  timestamp: number;
+  contentHash?: string;
+  extend?: boolean;
+  signature?: string;
+}
+
+/** How a node with the /v2 surface prices a UNIFIED message. */
+interface UnifiedNode {
+  /** Satoshis, as a decimal string. */
+  fee?: string;
+  usd?: number | null;
+  /** The latest block time the payment can be mined at, for a message signed at `timestamp`. */
+  payBy?: (timestamp: number) => number;
+}
+
 const HEIGHT = 2900000;
 const MESSAGE_HASH = 'd'.repeat(64);
 /** One day of 30-second blocks after HEIGHT. */
@@ -38,12 +58,16 @@ async function fakeNode(
   owned: PublishedSpec[] = [],
   reformat: (spec: AppSpec) => AppSpec = (spec) => spec,
   deploymentAddress = 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+  unified: UnifiedNode = {},
 ) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const verified: AppSpec[] = [];
   const broadcast: string[] = [];
   const coinsAsked: string[] = [];
+  const registered: Array<{ url: string; body: Message; zelidauth: string | undefined }> = [];
+  const routes: string[] = [];
+  const quoted: Message[] = [];
   const unwrap = (wrapped: Buffer) =>
     Buffer.from(
       privateDecrypt(
@@ -84,6 +108,52 @@ async function fakeNode(
       res.end(JSON.stringify({ status, data }));
     };
     const body = await read(req);
+    routes.push(url);
+    const v2 = (status: number, payload: object) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ...payload, meta: { requestId: 'r' } }));
+    };
+    if (url === '/v2/apps/verifications') {
+      verified.push((body as unknown as Message).appSpecification as AppSpec);
+      return v2(200, { data: { appSpecification: (body as unknown as Message).appSpecification } });
+    }
+    if (url === '/v2/apps/quotes') {
+      const message = body as unknown as Message;
+      quoted.push(message);
+      return v2(200, {
+        data: {
+          fee: unified.fee ?? '123456789',
+          usd: unified.usd === undefined ? 4.99 : unified.usd,
+          fiatMarkupBp: 500,
+          payBy: (unified.payBy ?? ((t: number) => t + 3600000))(message.timestamp),
+        },
+      });
+    }
+    if (url === '/v2/apps/submissions') {
+      registered.push({
+        url,
+        body: body as unknown as Message,
+        zelidauth: req.headers.zelidauth as string,
+      });
+      return v2(201, { data: { hash: MESSAGE_HASH } });
+    }
+    if (url === '/apps/appregister' || url === '/apps/appupdate') {
+      registered.push({
+        url,
+        body: body as unknown as Message,
+        zelidauth: req.headers.zelidauth as string,
+      });
+      return reply(MESSAGE_HASH);
+    }
+    if (url.startsWith('/apps/transportpubkey/')) {
+      return reply({
+        status: 'ok',
+        publicKey: Buffer.alloc(32).toString('base64'),
+        timestamp: Math.floor(Date.now() / 1000),
+        attestation: Buffer.alloc(64).toString('base64'),
+      });
+    }
     if (url.startsWith('/api/addr/')) {
       coinsAsked.push(url.split('/')[3]!);
       return res.end(
@@ -94,7 +164,6 @@ async function fakeNode(
       broadcast.push((body as unknown as { rawtx: string }).rawtx);
       return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
     }
-    if (url === '/apps/appregister') return reply(MESSAGE_HASH);
     if (url === '/daemon/getinfo') return reply({ blocks: HEIGHT });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
     if (url === '/daemon/getblockheader/tip') return reply({ height: TIP.height, time: TIP.time });
@@ -141,6 +210,9 @@ async function fakeNode(
     verified,
     broadcast,
     coinsAsked,
+    registered,
+    quoted,
+    routes,
     open,
     close: () => new Promise((r) => server.close(r)),
   };
@@ -190,9 +262,15 @@ test('a private deployment submits the spec sealed to the node key, never its co
     assert.deepEqual(submitted!.contacts, []);
     assert.equal(JSON.stringify(submitted).includes('s3cr3t'), false);
     assert.deepEqual(node.open(submitted!.enterprise).compose, cleartext.compose);
-    assert.deepEqual(prepared.spec, submitted);
-    assert.deepEqual(prepared.toSign, submitted);
+    assert.equal(prepared.spec.isEncrypted, true);
     assert.deepEqual(prepared.cleartext.compose, cleartext.compose);
+
+    await execute(settingsFor(node.base), signers, prepared);
+    const [{ body }] = node.registered as [{ body: Message }];
+    const sent = body.appSpecification as unknown as AppSpec;
+    assert.deepEqual(sent.compose, []);
+    assert.equal(JSON.stringify(body).includes('s3cr3t'), false);
+    assert.deepEqual(node.open(sent.enterprise).compose, cleartext.compose);
   } finally {
     await node.close();
   }
@@ -260,9 +338,14 @@ test("the owner signs flux-spec's form of what was submitted, whatever the node 
   const node = await fakeNode(null, undefined, [], swapImage);
   try {
     const cleartext = app();
-    const prepared = await plan(settingsFor(node.base), signers, cleartext);
-    assert.deepEqual(prepared.toSign, signedForm(cleartext));
-    assert.equal(prepared.toSign.compose[0]!.repotag, 'ghcr.io/x/vault:1');
+    await execute(
+      settingsFor(node.base),
+      signers,
+      await plan(settingsFor(node.base), signers, cleartext),
+    );
+    const signed = node.registered[0]!.body.appSpecification as unknown as AppSpec;
+    assert.deepEqual(signed, signedForm(cleartext));
+    assert.equal(signed.compose[0]!.repotag, 'ghcr.io/x/vault:1');
   } finally {
     await node.close();
   }
@@ -273,9 +356,14 @@ test('the signed form has the canonical field order whatever order the spec arri
   try {
     const cleartext = app();
     const shuffled = Object.fromEntries(Object.entries(cleartext).reverse()) as unknown as AppSpec;
-    const prepared = await plan(settingsFor(node.base), signers, shuffled);
-    assert.equal(JSON.stringify(prepared.toSign), JSON.stringify(signedForm(cleartext)));
-    assert.notEqual(JSON.stringify(shuffled), JSON.stringify(prepared.toSign));
+    await execute(
+      settingsFor(node.base),
+      signers,
+      await plan(settingsFor(node.base), signers, shuffled),
+    );
+    const signed = node.registered[0]!.body.appSpecification;
+    assert.equal(JSON.stringify(signed), JSON.stringify(signedForm(cleartext)));
+    assert.notEqual(JSON.stringify(shuffled), JSON.stringify(signed));
   } finally {
     await node.close();
   }
@@ -312,9 +400,145 @@ test("a deployment is owned by the owner signer's Flux ID and funded from the pa
   try {
     const prepared = await plan(settingsFor(node.base), signers, { ...app(), owner: PAYER.zelid });
     assert.equal(node.verified[0]!.owner, OWNER.zelid);
-    assert.equal(prepared.toSign.owner, OWNER.zelid);
+    assert.equal(prepared.spec.owner, OWNER.zelid);
     assert.equal(prepared.payer, PAYER.fluxAddress);
     assert.deepEqual([...new Set(node.coinsAsked)], [PAYER.fluxAddress]);
+  } finally {
+    await node.close();
+  }
+});
+
+const v9App = (): AppSpec =>
+  ({
+    version: 9,
+    name: 'vault9',
+    description: 'A v9 app',
+    owner: OWNER.zelid,
+    instances: 3,
+    ttl: 2592000,
+    components: {
+      web: {
+        name: 'web',
+        description: 'Web server',
+        image: 'nginx:latest',
+        cpu: 0.5,
+        memory: 300,
+        persistentStorage: {
+          sizeGb: 5,
+          mounts: { '/data': { source: 'data', destination: '/data' } },
+          sync: null,
+        },
+        ports: { http: { containerPort: 80, hostPort: 31000 } },
+        rootFsGb: 2,
+      },
+    },
+    contacts: { email: ['ops@example.com'], storageRef: null },
+  }) as unknown as AppSpec;
+
+const unifiedNode = (unified: UnifiedNode = {}, published: PublishedSpec | null = null) =>
+  fakeNode(published, undefined, [], undefined, undefined, unified);
+
+test('a v9 deployment is quoted, signed and paid at one signed time, and pays exactly that price', async () => {
+  const node = await unifiedNode({ fee: '123456789' });
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, v9App());
+    assert.equal(prepared.quote.flux, 1.23456789);
+    await execute(settingsFor(node.base), signers, prepared);
+
+    const [{ url, body, zelidauth }] = node.registered as [
+      { url: string; body: Message; zelidauth: string },
+    ];
+    assert.equal(url, '/v2/apps/submissions');
+    assert.ok(node.routes.includes('/v2/apps/verifications'));
+    assert.equal(node.routes.filter((r) => r.startsWith('/apps/verifyapp')).length, 0);
+    assert.ok(zelidauth, 'submitted as the signed-in owner');
+    assert.equal(body.version, 2);
+    assert.equal(body.extend, true, 'a registration buys its term');
+    const priced = node.quoted.at(-1)!;
+    assert.equal(priced.timestamp, body.timestamp, 'priced at the time it was signed');
+    assert.equal(priced.contentHash, body.contentHash);
+
+    const network = utxolib.networks.flux;
+    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, network).outs;
+    assert.equal(outs[0]!.value, 123456789);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a plan holds no signed time: its message is stamped when it is executed', async () => {
+  const node = await unifiedNode();
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, v9App());
+    const planned = node.quoted[0]!.timestamp;
+    const afterPlan = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await execute(settingsFor(node.base), signers, prepared);
+    assert.ok(node.registered[0]!.body.timestamp > afterPlan);
+    assert.ok(planned <= afterPlan);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a price above maxFlux is refused before anything is signed or paid', async () => {
+  const node = await unifiedNode({ fee: '123456789' });
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, v9App());
+    await assert.rejects(
+      execute(settingsFor(node.base), signers, prepared, undefined, { maxFlux: 1 }),
+      /costs 1\.23456789 FLUX, more than the 1 FLUX allowed; nothing was signed or paid/,
+    );
+    assert.equal(node.registered.length, 0);
+    assert.equal(node.broadcast.length, 0);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a payment that cannot be mined before its payBy is not broadcast', async () => {
+  const node = await unifiedNode({ payBy: (timestamp) => timestamp + 60000 });
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, v9App());
+    await assert.rejects(
+      execute(settingsFor(node.base), signers, prepared),
+      /too soon to broadcast it; nothing was paid/,
+    );
+    assert.equal(node.broadcast.length, 0);
+  } finally {
+    await node.close();
+  }
+});
+
+test('an update buys a new term only when asked to', async () => {
+  const published = { ...v9App(), hash: 'a'.repeat(64), height: HEIGHT } as PublishedSpec;
+  const node = await unifiedNode({}, published);
+  try {
+    const kept = await plan(settingsFor(node.base), signers, v9App());
+    const renewed = await plan(settingsFor(node.base), signers, v9App(), { extend: true });
+    assert.equal(kept.action, 'update');
+    assert.deepEqual(
+      node.quoted.map((m) => [m.type, m.extend]),
+      [
+        ['fluxappupdate', false],
+        ['fluxappupdate', true],
+      ],
+    );
+    assert.equal(renewed.extend, true);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a private v9 spec is not sent to a transport key the network did not attest', async () => {
+  const node = await unifiedNode();
+  try {
+    await assert.rejects(
+      plan(settingsFor(node.base), signers, v9App(), { private: true }),
+      /offered a transport key for vault9 the network did not attest; nothing was sent/,
+    );
+    assert.equal(node.verified.length, 0);
+    assert.equal(node.quoted.length, 0);
   } finally {
     await node.close();
   }

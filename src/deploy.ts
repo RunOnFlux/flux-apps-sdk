@@ -9,30 +9,49 @@
  *      the stored message, check the amount, and publish the app globally.
  *
  * If the payment never lands the message just expires and nothing is spent.
- * The amount paid is the Flux Cloud USD quote converted to FLUX. Consensus
- * would accept far less, but that minimum is checked here only as a guard:
- * underpaying it burns the FLUX with no refund, since the message is dropped
- * silently and the same hash cannot be paid twice.
+ *
+ * What is paid depends on the spec's pricing model. Under CHAIN_FLOOR (v1-v8)
+ * it is the Flux Cloud USD quote converted to FLUX; consensus would accept far
+ * less, and that minimum is checked only as a guard, since underpaying it
+ * burns the FLUX with no refund. Under UNIFIED (v9) the price is fixed by the
+ * message's signed time: the node quotes it for that time and exactly that is
+ * paid, mined before the quote's `payBy`.
+ *
+ * `plan` stamps nothing and holds no message: it checks the spec, has a node
+ * verify it and prices a message signed at that moment. `execute` stamps the
+ * message's time, builds and seals it, prices it at that time, and signs,
+ * submits and pays it, so a plan can be kept for any time before it is run.
  */
 
 import {
+  DEFAULT_LIFETIME_SECONDS,
   FluxAppSpecBase,
+  OpenedSpec,
+  PricingModel,
+  TRANSPORT_ATTESTATION_MAX_AGE_MS,
   TRANSPORT_PURPOSE,
+  VIEW_MECHANISM,
   ValidationPurpose,
   appPaymentAddress,
-  buildSignaturePayload,
+  verifyTransportPubkeyAttestation,
   type AppSpec,
   type AppSpecClass,
   type Chain,
 } from '@runonflux/flux-spec';
-import { RegisteredSpec, VIEW_MECHANISM, deserializeSpec } from '@runonflux/flux-spec-backend';
+import {
+  RegisteredSpec,
+  appEventFor,
+  deserializeSpec,
+  type AppMessage,
+} from '@runonflux/flux-spec-backend';
+import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxCloudSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
 import type { PublishedSpec, SpecDocument } from './document.js';
 import { Explorer, draftPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
 import { FluxClient, findHealthyNodes, type HealthyNode } from './fluxapi.js';
 import { currentSession } from './session.js';
-import { appPublicKey, fetchPrivateSpec, fetchSpecView, sealPrivateSpec } from './enterprise.js';
+import { appPublicKey, fetchPrivateSpec, fetchSpecView } from './enterprise.js';
 import {
   consensusMinimumFlux,
   quoteFromNetwork,
@@ -41,8 +60,14 @@ import {
 } from './pricing.js';
 
 const TEMP_MESSAGE_TTL_MS = 3600 * 1000;
-const MESSAGE_VERSION = 1;
+/** What the payment transaction's own miner fee may take, on top of the price. */
 const FEE_ALLOWANCE_SAT = 100000;
+/**
+ * The time a UNIFIED payment is left to be mined in before its quote's
+ * `payBy`: forty 30-second blocks. A payment broadcast with less is refused,
+ * since one mined after `payBy` buys nothing and is not refunded.
+ */
+const PAYMENT_MARGIN_MS = 40 * 30 * 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -204,7 +229,7 @@ export async function openPublishedSpec(
   const registered = RegisteredSpec.deserialize(published, { chain: settings.chain });
   if (!registered.isEncrypted) return registered.spec;
   const mechanism = registered.spec.viewMechanism;
-  const view = mechanism === undefined ? undefined : VIEWERS[mechanism];
+  const view = mechanism == null ? undefined : VIEWERS[mechanism];
   if (!view) {
     throw new Error(
       `${published.name} is sealed for viewing by ${String(mechanism)}, which flux-cloud cannot open.`,
@@ -232,15 +257,17 @@ export async function openPublishedSpec(
 
 export interface Plan {
   action: 'register' | 'update';
-  /** The cleartext specification. */
+  /** The cleartext specification document. */
   cleartext: SpecDocument;
-  /** What is submitted: the cleartext specification, or it sealed for a private app. */
-  spec: SpecDocument;
-  /** What the owner signs: flux-spec's canonical form of `spec`. */
-  toSign: SpecDocument;
+  /** The spec flux-spec validated: a cleartext spec, or the OpenedSpec of a private one. */
+  spec: AppSpec;
+  /** Whether the message buys a new term: always on a registration, on an update when asked. */
+  extend: boolean;
   previous: PublishedSpec | null;
+  /** The price of a message signed when the plan was made. */
   quote: Quote;
-  consensusMinimumFlux: number;
+  /** CHAIN_FLOOR only: the least consensus accepts, at the plan's height. */
+  consensusMinimumFlux: number | null;
   deployment: DeploymentInformation;
   height: number;
   payer: string;
@@ -248,7 +275,118 @@ export interface Plan {
   requiredFlux: number;
   funded: boolean;
   warnings: string[];
+  /** The node that verified the spec, and that the message is submitted to. */
   node: FluxClient;
+}
+
+/**
+ * The seal a private spec's message takes on `node`, by its view mechanism: the
+ * node key the app is sealed to under the enterprise key; a fresh transport
+ * provider and the network's attested transport key under the HPKE view.
+ * Undefined for a cleartext spec.
+ */
+async function sealOn(
+  node: FluxClient,
+  spec: AppSpec,
+  owner: OwnerSigner,
+  chain: Chain,
+): Promise<Parameters<typeof appEventFor>[0]['seal']> {
+  if (!spec.isEncrypted) return undefined;
+  if (spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY) {
+    const key = await appPublicKey(node, await currentSession(owner), spec.owner, spec.name);
+    return { provider: await EnterpriseSealProvider.fromPublicKey(key) };
+  }
+  if (spec.viewMechanism === VIEW_MECHANISM.HPKE_VIEW) {
+    const offered = await node.get<{ publicKey: string; timestamp: number; attestation: string }>(
+      `/apps/transportpubkey/${encodeURIComponent(spec.name)}?fluxid=${encodeURIComponent(spec.owner)}`,
+      { timeoutMs: 60000 },
+    );
+    const recipient = await verifyTransportPubkeyAttestation({
+      appName: spec.name,
+      fluxID: spec.owner,
+      publicKey: new Uint8Array(Buffer.from(offered.publicKey, 'base64')),
+      timestamp: offered.timestamp,
+      attestation: new Uint8Array(Buffer.from(offered.attestation, 'base64')),
+      chain,
+      maxAgeMs: TRANSPORT_ATTESTATION_MAX_AGE_MS,
+    });
+    if (!recipient) {
+      throw new Error(
+        `${node.baseUrl} offered a transport key for ${spec.name} the network did not attest; nothing was sent.`,
+      );
+    }
+    return { provider: await HpkeTransportProvider.create(), recipient };
+  }
+  throw new Error(
+    `${spec.name} is a private spec viewed by ${String(spec.viewMechanism)}, which flux-cloud cannot seal.`,
+  );
+}
+
+/** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */
+async function messageAt(
+  settings: FluxCloudSettings,
+  owner: OwnerSigner,
+  node: FluxClient,
+  fields: { action: Plan['action']; spec: AppSpec; extend: boolean },
+  timestamp: number,
+): Promise<AppMessage> {
+  const seal = await sealOn(node, fields.spec, owner, settings.chain);
+  return appEventFor({
+    type: fields.action === 'update' ? TRANSPORT_PURPOSE.UPDATE : TRANSPORT_PURPOSE.REGISTER,
+    spec: fields.spec,
+    timestamp,
+    extend: fields.extend,
+    ...(seal ? { seal } : {}),
+  });
+}
+
+/** Has `node` check `message` as its submission will. */
+async function verifyOn(node: FluxClient, spec: AppSpec, message: AppMessage): Promise<void> {
+  if (spec.pricingModel === PricingModel.UNIFIED) {
+    await node.postV2('/apps/verifications', message.verifyRequest(), { timeoutMs: 120000 });
+    return;
+  }
+  await node.post(
+    message.type === TRANSPORT_PURPOSE.UPDATE
+      ? '/apps/verifyappupdatespecifications'
+      : '/apps/verifyappregistrationspecifications',
+    message.verifyRequest(),
+    { timeoutMs: 120000 },
+  );
+}
+
+/** A UNIFIED message's price, as `node` quotes it for the message's signed time. */
+interface UnifiedPrice {
+  sats: bigint;
+  usd: number | null;
+  /** The latest block time, in ms, its payment can be mined at. */
+  payBy: number;
+}
+
+async function unifiedPrice(node: FluxClient, message: AppMessage): Promise<UnifiedPrice> {
+  const quoted = await node.postV2<{ fee: string; usd: number | null; payBy: number }>(
+    '/apps/quotes',
+    message.verifyRequest(),
+    { timeoutMs: 60000 },
+  );
+  return { sats: BigInt(quoted.fee), usd: quoted.usd, payBy: quoted.payBy };
+}
+
+/** A UNIFIED price as a Quote, over the term `spec` buys at `height`. */
+function unifiedQuote(price: UnifiedPrice, spec: AppSpec, height: number): Quote {
+  const flux = toFlux(Number(price.sats));
+  const months = Math.round((spec.termSeconds({ height }) / DEFAULT_LIFETIME_SECONDS) * 100) / 100;
+  return {
+    usd: price.usd,
+    flux,
+    fluxDiscountPercent: 0,
+    expireBlocks: null,
+    months,
+    usdPerMonth:
+      price.usd === null || months <= 0 ? price.usd : Math.round((price.usd / months) * 100) / 100,
+    fluxUsdRate: price.usd === null || flux <= 0 ? null : Number((price.usd / flux).toFixed(4)),
+    source: 'flux-cloud',
+  };
 }
 
 /**
@@ -256,62 +394,63 @@ export interface Plan {
  * signing, spending or broadcasting anything. `input` is the complete cleartext
  * specification, owned by the owner signer's Flux ID; flux-spec judges it at
  * the chain's current height and throws its ValidationError when it is refused.
- * With `private`, what is verified, signed and paid for is that spec sealed to
- * the verifying node's key for this owner and app.
+ * With `private` it is validated as a private spec and every message for it is
+ * sealed for the network. `extend` has an update buy a new term.
  */
 export async function plan(
   settings: FluxCloudSettings,
   signers: Signers,
   input: SpecDocument,
-  options: { private?: boolean | undefined; log?: (m: string) => void } = {},
+  options: {
+    private?: boolean | undefined;
+    extend?: boolean | undefined;
+    log?: (m: string) => void;
+  } = {},
 ): Promise<Plan> {
   const { log = () => {} } = options;
   const isPrivate = options.private === true;
   const lb = api(settings);
 
-  const spec: SpecDocument = { ...input, owner: signers.owner.fluxId };
+  const document: SpecDocument = { ...input, owner: signers.owner.fluxId };
   const { blocks: height } = await lb.get<{ blocks: number }>('/daemon/getinfo', {
     timeoutMs: 20000,
   });
-  const cleartext = versionClass(spec.version).fromSubmission(spec, {
-    purpose: ValidationPurpose.REGISTRATION,
-    chain: settings.chain,
-    height,
-  });
+  const context = { purpose: ValidationPurpose.REGISTRATION, chain: settings.chain, height };
+  const spec = isPrivate
+    ? OpenedSpec.fromSubmission(document, context)
+    : versionClass(document.version).fromSubmission(document, context);
 
   const [previous, nodeSources] = await Promise.all([
-    publishedSpec(lb, spec.name),
+    publishedSpec(lb, document.name),
     selectNodes(settings, { arcane: isPrivate, log }),
   ]);
   const action = previous ? 'update' : 'register';
   if (previous && previous.owner !== signers.owner.fluxId) {
     throw new Error(
-      `${spec.name} is already registered on the network by ${previous.owner}. Pick another name.`,
+      `${document.name} is already registered on the network by ${previous.owner}. Pick another name.`,
     );
   }
-
-  const verifyPath =
-    action === 'update'
-      ? '/apps/verifyappupdatespecifications'
-      : '/apps/verifyappregistrationspecifications';
+  const extend = action === 'register' || options.extend === true;
 
   // Try the balancer, then probed nodes; a validation error is final, a
   // node-side failure moves on to the next candidate.
+  const plannedAt = Date.now();
   let node: FluxClient | undefined;
-  let candidate = spec;
+  let message: AppMessage | undefined;
   let lastError: unknown;
   for (const source of nodeSources) {
     if (node) break;
     for (const attempt of await source()) {
       try {
-        let toVerify = spec;
-        if (isPrivate) {
-          const session = await currentSession(signers.owner);
-          const key = await appPublicKey(attempt, session, spec.owner, spec.name);
-          toVerify = await sealPrivateSpec(cleartext, key);
-        }
-        await attempt.post<SpecDocument>(verifyPath, toVerify, { timeoutMs: 120000 });
-        candidate = toVerify;
+        const candidate = await messageAt(
+          settings,
+          signers.owner,
+          attempt,
+          { action, spec, extend },
+          plannedAt,
+        );
+        await verifyOn(attempt, spec, candidate);
+        message = candidate;
         node = attempt;
         break;
       } catch (error) {
@@ -323,7 +462,7 @@ export async function plan(
       }
     }
   }
-  if (!node) {
+  if (!node || !message) {
     throw new Error(
       `No node could verify the specification: ${lastError instanceof Error ? lastError.message : String(lastError)}. Try again in a minute.`,
     );
@@ -331,34 +470,40 @@ export async function plan(
   if (isPrivate) log('private specification sealed for the network');
   log(`node ${node.baseUrl} validated the specification (${action})`);
 
+  const unified = spec.pricingModel === PricingModel.UNIFIED;
   const [quote, deployment, balance] = await Promise.all([
-    quoteFromNetwork(lb, candidate, { chain: settings.chain, height }),
+    unified
+      ? unifiedPrice(node, message).then((price) => unifiedQuote(price, spec, height))
+      : quoteFromNetwork(lb, message.verifyRequest() as unknown as SpecDocument, {
+          chain: settings.chain,
+          height,
+        }),
     lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
     explorer(settings).balance(signers.payer.address),
   ]);
 
   assertPaymentAddress(deployment, settings.chain, height);
-  const minimum = consensusMinimumFlux(candidate, {
-    chain: settings.chain,
-    chainRates: deployment.price,
-    height,
-  });
-  const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
-
   const warnings: string[] = [];
-  if (quote.flux < minimum) {
-    warnings.push(
-      `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; the payment will be raised to ${minimum} FLUX.`,
-    );
+  let minimum: number | null = null;
+  if (!unified) {
+    minimum = consensusMinimumFlux(message.verifyRequest() as unknown as SpecDocument, {
+      chain: settings.chain,
+      chainRates: deployment.price,
+      height,
+    });
+    if (quote.flux < minimum) {
+      warnings.push(
+        `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; the payment will be raised to ${minimum} FLUX.`,
+      );
+    }
   }
+  const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
 
   return {
     action,
-    cleartext: spec,
-    spec: candidate,
-    toSign: deserializeSpec(candidate, {
-      chain: settings.chain,
-    }).toCanonical() as unknown as SpecDocument,
+    cleartext: document,
+    spec,
+    extend,
     previous,
     quote,
     consensusMinimumFlux: minimum,
@@ -380,17 +525,24 @@ export interface DeployResult {
   messageExpiresAt: string;
   txid: string;
   paidFlux: number;
-  paidUsd: number;
+  /** What a customer paying in dollars is charged; null with no oracle rate. */
+  paidUsd: number | null;
+  /** The payment transaction's miner fee. */
   feeFlux: number;
   deploymentAddress: string;
 }
 
-/** Sign, broadcast the message, then pay for it. Spends FLUX. */
+/**
+ * Stamp the message's time, build and seal it, price it at that time, then
+ * sign, submit and pay it. Spends FLUX. Refuses, before anything is signed,
+ * a price above `maxFlux`.
+ */
 export async function execute(
   settings: FluxCloudSettings,
   signers: Signers,
   prepared: Plan,
   log: (m: string) => void = () => {},
+  options: { maxFlux?: number | null | undefined } = {},
 ): Promise<DeployResult> {
   if (signers.payer.address !== prepared.payer) {
     throw new Error(
@@ -403,44 +555,68 @@ export async function execute(
     );
   }
 
-  const type = prepared.action === 'update' ? TRANSPORT_PURPOSE.UPDATE : TRANSPORT_PURPOSE.REGISTER;
+  const { node, spec } = prepared;
+  const unified = spec.pricingModel === PricingModel.UNIFIED;
   const timestamp = Date.now();
-  const signature = await signers.owner.signMessage(
-    buildSignaturePayload(type, MESSAGE_VERSION, prepared.toSign, timestamp),
-  );
+  const message = await messageAt(settings, signers.owner, node, prepared, timestamp);
+
+  const lb = api(settings);
+  let amountSat: number;
+  let paidUsd: number | null;
+  let payBy: number | null = null;
+  if (unified) {
+    const price = await unifiedPrice(node, message);
+    amountSat = Number(price.sats);
+    paidUsd = price.usd;
+    payBy = price.payBy;
+  } else {
+    // Re-check against a fresh price table and height right before spending:
+    // consensus enforces the interval in force where the payment CONFIRMS.
+    const [freshDeployment, info] = await Promise.all([
+      lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
+      lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
+    ]);
+    const minimum = consensusMinimumFlux(message.verifyRequest() as unknown as SpecDocument, {
+      chain: settings.chain,
+      chainRates: freshDeployment.price,
+      height: info.blocks + 5,
+    });
+    amountSat = Math.round(Math.max(prepared.quote.flux, minimum) * SATOSHIS);
+    paidUsd = prepared.quote.usd;
+  }
+  const payFlux = toFlux(amountSat);
+  if (options.maxFlux !== null && options.maxFlux !== undefined && payFlux > options.maxFlux) {
+    throw new Error(
+      `Deploying costs ${payFlux} FLUX, more than the ${options.maxFlux} FLUX allowed; nothing was signed or paid.`,
+    );
+  }
+
+  const signature = await signers.owner.signMessage(message.signaturePayload);
   const session = await currentSession(signers.owner);
-  const message = {
-    type,
-    version: MESSAGE_VERSION,
-    appSpecification: prepared.toSign,
-    timestamp,
-    signature,
-  };
-  const hash = await prepared.node.post<string>(
-    prepared.action === 'update' ? '/apps/appupdate' : '/apps/appregister',
-    message,
-    { session, timeoutMs: 180000 },
-  );
+  const submission = message.submission(signature);
+  const hash = unified
+    ? (
+        await node.postV2<{ hash: string }>('/apps/submissions', submission, {
+          session,
+          timeoutMs: 180000,
+        })
+      ).hash
+    : await node.post<string>(
+        prepared.action === 'update' ? '/apps/appupdate' : '/apps/appregister',
+        submission,
+        { session, timeoutMs: 180000 },
+      );
   if (typeof hash !== 'string' || hash.length !== 64) {
     throw new Error(`Node returned an unexpected message hash: ${JSON.stringify(hash)}`);
   }
   log(`message broadcast, hash ${hash}`);
 
-  // Re-check against a fresh price table and height right before spending:
-  // consensus enforces the interval in force where the payment CONFIRMS.
-  const lb = api(settings);
-  const [freshDeployment, info] = await Promise.all([
-    lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
-    lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
-  ]);
-  const minimum = consensusMinimumFlux(prepared.spec, {
-    chain: settings.chain,
-    chainRates: freshDeployment.price,
-    height: info.blocks + 5,
-  });
-  const payFlux = Math.max(prepared.quote.flux, minimum);
-  const amountSat = Math.round(payFlux * SATOSHIS);
-
+  if (payBy !== null && Date.now() + PAYMENT_MARGIN_MS > payBy) {
+    throw new Error(
+      `The payment for ${hash} must be mined by ${new Date(payBy).toISOString()}, too soon to broadcast it; nothing was paid.`,
+    );
+  }
+  const info = await lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 });
   const chain = explorer(settings);
   const utxos = selectSpendable(await chain.utxos(signers.payer.address));
   const payment = draftPayment({
@@ -456,12 +632,12 @@ export async function execute(
 
   return {
     action: prepared.action,
-    name: prepared.toSign.name,
+    name: spec.name,
     messageHash: hash,
     messageExpiresAt: new Date(timestamp + TEMP_MESSAGE_TTL_MS).toISOString(),
     txid,
     paidFlux: payFlux,
-    paidUsd: prepared.quote.usd,
+    paidUsd,
     feeFlux: toFlux(payment.fee),
     deploymentAddress: appPaymentAddress(settings.chain, info.blocks),
   };

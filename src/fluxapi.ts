@@ -4,13 +4,17 @@
  * Every FluxOS response is `{ status: 'success' | 'error', data }`; `unwrap`
  * turns the error shape into a thrown Error with the node's message.
  *
- * POST bodies are sent as text/plain, never application/json. FluxOS installs
- * `express.json()` globally, but the handlers this server needs
+ * v1 POST bodies are sent as text/plain, never application/json. FluxOS installs
+ * `express.json()` globally, but the v1 handlers this server needs
  * (/apps/appregister, /apps/appupdate, /apps/calculatefiatandfluxprice,
  * /apps/verifyapp*specifications, /apps/getpublickey) read the raw request
- * stream themselves. With a JSON content type the middleware has already
- * consumed the stream, the handler's 'end' listener never fires and the
- * request hangs until a gateway 504. The payload is still JSON text.
+ * stream themselves on nodes that have not moved them to `req.body`. With a
+ * JSON content type the middleware has already consumed the stream, the
+ * handler's 'end' listener never fires and the request hangs until a gateway
+ * 504. The payload is still JSON text.
+ *
+ * The /v2 surface takes JSON and answers `{ data, meta }`, or an HTTP error
+ * status with `{ error: { code, message, reason? } }` (`postV2`).
  */
 
 import type { Session } from './session.js';
@@ -30,10 +34,17 @@ export class FluxApiError extends Error {
   constructor(
     message: string,
     public readonly endpoint: string,
+    /** A /v2 refusal's machine-readable code and, where it names one, its reason. */
+    public readonly code?: string,
+    public readonly reason?: string,
   ) {
     super(message);
     this.name = 'FluxApiError';
   }
+}
+
+interface V2Error {
+  error?: { code?: string; message?: string; reason?: string };
 }
 
 export function unwrap<T>(payload: unknown, endpoint: string): T {
@@ -111,6 +122,47 @@ export class FluxClient {
 
   async post<T>(pathname: string, body: unknown, options: RequestOptions = {}): Promise<T> {
     return unwrap<T>(await this.raw('POST', pathname, { ...options, body }), pathname);
+  }
+
+  /**
+   * POST `body` as JSON to `/v2${pathname}` and answer the envelope's `data`. A
+   * refusal throws with the HTTP status, the code and the reason in the message
+   * and on the error.
+   */
+  async postV2<T>(pathname: string, body: unknown, options: RequestOptions = {}): Promise<T> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (options.session) headers.zelidauth = sessionHeader(options.session);
+    Object.assign(headers, options.headers ?? {});
+    const url = `${this.baseUrl}/v2${pathname}`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(options.timeoutMs ?? this.defaultTimeoutMs),
+      });
+    } catch (error) {
+      throw new FluxApiError(`${url}: ${(error as Error).message}`, pathname);
+    }
+    const text = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new FluxApiError(
+        `${url}: HTTP ${response.status} non-JSON response ${text.slice(0, 200)}`,
+        pathname,
+      );
+    }
+    if (response.ok) return (payload as { data: T }).data;
+    const { code, message, reason } = (payload as V2Error).error ?? {};
+    throw new FluxApiError(
+      `${url}: HTTP ${response.status} ${code ?? 'error'}${reason ? ` (${reason})` : ''}: ${message ?? text.slice(0, 200)}`,
+      pathname,
+      code,
+      reason,
+    );
   }
 }
 

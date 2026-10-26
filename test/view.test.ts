@@ -23,11 +23,10 @@ import {
 import { RegisteredSpec, SealedSpecV9, verifyBtcMessage } from '@runonflux/flux-spec-backend';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
-import { sealPrivateSpec } from '../src/enterprise.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
 import type { FluxCloudSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, type OwnerSigner } from '../src/signer.js';
-import { MAINNET, v8App } from './fixtures.js';
+import { MAINNET, sealedV8, v8App } from './fixtures.js';
 
 const OWNER = generateIdentity();
 const owner = ownerSignerFromWif(OWNER.wif);
@@ -276,7 +275,7 @@ function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }):
 }
 
 async function publishedV8(pem: string): Promise<PublishedSpec> {
-  const sealed = await sealPrivateSpec(cleartextOf(v8Doc()), pem);
+  const sealed = await sealedV8(v8Doc(), pem);
   return { ...sealed, hash: 'a'.repeat(64), height: HEIGHT };
 }
 

@@ -86,9 +86,61 @@ declare module '@runonflux/flux-spec' {
     serialize(): Record<string, unknown>;
     /** The update that ends this app; throws for a version that cannot express one. */
     cancellation(): AppSpec;
-    /** How a sealed spec's cleartext is handed to a viewer: one of VIEW_MECHANISM. Undefined on a cleartext spec. */
-    readonly viewMechanism?: string;
+    /** How a private spec's cleartext is handed to a viewer: one of VIEW_MECHANISM; null for a version with no private form. */
+    readonly viewMechanism?: string | null;
+    /** Which economics the spec is priced under: one of PricingModel. */
+    readonly pricingModel: string;
+    /** A private app's spec, sealed or opened. */
+    readonly isEncrypted: boolean;
   }
+
+  /** Which economics a spec is priced under. */
+  export const PricingModel: { readonly CHAIN_FLOOR: 'chainFloor'; readonly UNIFIED: 'unified' };
+
+  /** The ways a private spec's cleartext is handed to a viewer, and a new one submitted. */
+  export const VIEW_MECHANISM: {
+    readonly HPKE_VIEW: string;
+    readonly ENTERPRISE_KEY: string;
+  };
+
+  /** A private app's spec, readable, with no wire form: its routes to bytes are its seals. */
+  export interface OpenedAppSpec extends AppSpec {
+    /** The spec sealed for storage, by its version's sealed class. */
+    seal(cryptoProvider: CryptoProvider): Promise<AppSpec>;
+  }
+
+  export const OpenedSpec: {
+    /** Validate a new private spec under the private rules. */
+    fromSubmission(
+      blob: object,
+      context: { purpose: string; chain: Chain; height?: number },
+    ): OpenedAppSpec;
+  };
+
+  /** A node transport key the network attested, which a private v9 message is sealed to. */
+  export class AttestedTransportKey {
+    private constructor();
+  }
+
+  /** How long a transport key's attestation is accepted after it is signed. */
+  export const TRANSPORT_ATTESTATION_MAX_AGE_MS: number;
+
+  /** The attested key a client may seal to, or null when the attestation does not verify inside `maxAgeMs`. */
+  export function verifyTransportPubkeyAttestation(fields: {
+    appName: string;
+    fluxID: string;
+    /** 32 bytes (X25519). */
+    publicKey: Uint8Array;
+    /** Unix seconds. */
+    timestamp: number;
+    /** 64-byte Ed25519 signature. */
+    attestation: Uint8Array;
+    chain: Chain;
+    maxAgeMs: number | null;
+  }): Promise<AttestedTransportKey | null>;
+
+  /** Seals a message's private spec to an attested node key. */
+  export class TransportCryptoProvider {}
 
   export interface AppSpecClass {
     fromSubmission(
@@ -102,13 +154,6 @@ declare module '@runonflux/flux-spec' {
     /** The class for a spec version; undefined for a version no loaded package registers. */
     getVersionClass(version: number): AppSpecClass | undefined;
   };
-
-  export function buildSignaturePayload(
-    type: string,
-    appEventVersion: number,
-    formattedSpec: object,
-    timestamp: number,
-  ): string;
 
   export class CryptoProvider {
     encrypt(plaintext: Uint8Array, aad?: Uint8Array): Promise<unknown>;
@@ -134,7 +179,14 @@ declare module '@runonflux/flux-spec' {
 }
 
 declare module '@runonflux/flux-spec-backend' {
-  import type { AppSpec, Chain, CryptoProvider, ResourceTotals } from '@runonflux/flux-spec';
+  import type {
+    AppSpec,
+    AttestedTransportKey,
+    Chain,
+    CryptoProvider,
+    ResourceTotals,
+    TransportCryptoProvider,
+  } from '@runonflux/flux-spec';
 
   /** A spec as the network registered it, with that registration's chain facts. */
   export class RegisteredSpec {
@@ -152,6 +204,34 @@ declare module '@runonflux/flux-spec-backend' {
   }
 
   export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
+
+  /** An unsigned app message: what its owner signs, what a node verifies, and what it submits. */
+  export interface AppMessage {
+    readonly type: string;
+    readonly version: number;
+    readonly timestamp: number;
+    /** The text the owner signs. */
+    readonly signaturePayload: string;
+    /** What a node's verify and quote routes take: the message without its signature. */
+    verifyRequest(): Record<string, unknown>;
+    /** The message a node's submission route takes. */
+    submission(signature: string): Record<string, unknown>;
+  }
+
+  /**
+   * The unsigned message that registers or updates an app with `spec`. A
+   * private spec (an OpenedSpec) is sealed as the message is built, through the
+   * seal its `viewMechanism` takes.
+   */
+  export function appEventFor(fields: {
+    type: string;
+    spec: AppSpec;
+    /** Milliseconds. */
+    timestamp: number;
+    /** Whether a v9 message buys a new term; true on a registration. */
+    extend?: boolean;
+    seal?: { provider: CryptoProvider | TransportCryptoProvider; recipient?: AttestedTransportKey };
+  }): Promise<AppMessage>;
 
   /** The ways a sealed spec's cleartext is handed to a viewer. */
   export const VIEW_MECHANISM: {
@@ -172,7 +252,11 @@ declare module '@runonflux/flux-spec-backend' {
 }
 
 declare module '@runonflux/flux-spec-crypto' {
-  import type { CryptoProvider, TransportEnvelope } from '@runonflux/flux-spec';
+  import type {
+    CryptoProvider,
+    TransportCryptoProvider,
+    TransportEnvelope,
+  } from '@runonflux/flux-spec';
 
   /** A mainnet WIF's private key, and whether its address is of the compressed public key. */
   export function privateKeyFromWif(wif: string): { privateKey: Uint8Array; compressed: boolean };
@@ -183,8 +267,8 @@ declare module '@runonflux/flux-spec-crypto' {
     options?: { compressed?: boolean },
   ): string;
 
-  /** A viewer's throwaway X25519 key pair, and the opening of what a node seals to it. */
-  export class HpkeTransportProvider {
+  /** A throwaway X25519 key pair: it seals a message's private spec to a node, and opens a view a node seals to it. */
+  export class HpkeTransportProvider extends TransportCryptoProvider {
     static create(): Promise<HpkeTransportProvider>;
     /** 32 bytes, a fresh copy. */
     readonly publicKey: Uint8Array;

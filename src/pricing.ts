@@ -74,8 +74,8 @@ export interface DeploymentInformation {
 }
 
 export interface Quote {
-  /** The price, in US dollars, for the whole term. */
-  usd: number;
+  /** The price, in US dollars, for the whole term; null for a UNIFIED price with no oracle rate. */
+  usd: number | null;
   /** FLUX to send for the whole term, at market rate, with the pay-in-FLUX discount applied. */
   flux: number;
   /** Discount in percent for paying with FLUX rather than card. */
@@ -83,7 +83,7 @@ export interface Quote {
   /** Term length in blocks (a v1-v8 `expire`; null for a spec that states its term in time) and in network months. */
   expireBlocks: number | null;
   months: number;
-  usdPerMonth: number;
+  usdPerMonth: number | null;
   /** FLUX/USD market rate implied by the quote. */
   fluxUsdRate: number | null;
   source: 'flux-cloud' | 'local-estimate';
@@ -234,7 +234,8 @@ export function estimateQuote(
 }
 
 export function estimateUsd(spec: SpecDocument, rates: UsdRates, context: PricingContext): number {
-  return estimateQuote(spec, rates, 1, context).usd;
+  return engine(context, rates, 1).quote(priced(spec, context.chain), { height: context.height })
+    .usd;
 }
 
 // ---------------------------------------------------------------------------
