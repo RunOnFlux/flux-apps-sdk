@@ -302,4 +302,35 @@ declare module '@runonflux/flux-spec-policy' {
     ): { usd: number; flux: number; fluxDiscount: number | string };
     registrationFee(spec: AppSpec, height: number): bigint;
   }
+
+  export interface PricesInForce {
+    prices: Record<string, number>;
+    fluxUsdPriceE4: number | null;
+    modifiers: Record<string, number>;
+  }
+
+  export interface AdjustmentEntry {
+    name: string;
+    type: string;
+    value: number;
+    target: string;
+    reason: string;
+  }
+
+  export interface PriceBreakdown {
+    total: number;
+    surcharges: AdjustmentEntry[];
+    discounts: AdjustmentEntry[];
+    durationSeconds: number;
+    fluxUsdPriceE4: number | null;
+  }
+
+  export class PricingEngine {
+    static from(inForce: PricesInForce): PricingEngine;
+    price(
+      spec: AppSpec,
+      context: { height: number; duration: number; isEncrypted: boolean },
+    ): Promise<PriceBreakdown>;
+    fiatPriceOf(feeSats: number | bigint): number | null;
+  }
 }

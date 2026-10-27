@@ -14,7 +14,7 @@
  * 504. The payload is still JSON text.
  *
  * The /v2 surface takes JSON and answers `{ data, meta }`, or an HTTP error
- * status with `{ error: { code, message, reason? } }` (`postV2`).
+ * status with `{ error: { code, message, reason? } }` (`getV2`, `postV2`).
  */
 
 import type { Session } from './session.js';
@@ -130,16 +130,31 @@ export class FluxClient {
    * and on the error.
    */
   async postV2<T>(pathname: string, body: unknown, options: RequestOptions = {}): Promise<T> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    return this.v2<T>('POST', pathname, body, options);
+  }
+
+  /** GET `/v2${pathname}` and answer the envelope's `data`; a refusal throws as `postV2`'s does. */
+  async getV2<T>(pathname: string, options: RequestOptions = {}): Promise<T> {
+    return this.v2<T>('GET', pathname, undefined, options);
+  }
+
+  private async v2<T>(
+    method: 'GET' | 'POST',
+    pathname: string,
+    body: unknown,
+    options: RequestOptions,
+  ): Promise<T> {
+    const headers: Record<string, string> =
+      method === 'POST' ? { 'Content-Type': 'application/json' } : {};
     if (options.session) headers.zelidauth = sessionHeader(options.session);
     Object.assign(headers, options.headers ?? {});
     const url = `${this.baseUrl}/v2${pathname}`;
     let response: Response;
     try {
       response = await fetch(url, {
-        method: 'POST',
+        method,
         headers,
-        body: JSON.stringify(body),
+        ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(options.timeoutMs ?? this.defaultTimeoutMs),
       });
     } catch (error) {

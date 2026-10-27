@@ -1,15 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { FluxAppSpecBase, ValidationPurpose } from '@runonflux/flux-spec';
+import { PricingEngine } from '@runonflux/flux-spec-policy';
+import { FluxClient } from '../src/fluxapi.js';
 import {
-  DEFAULT_USD_RATES,
   consensusMinimumFlux,
-  estimateQuote,
-  estimateUsd,
-  usdPerMonth,
+  monthsOf,
+  pricesInForce,
+  quoteInForce,
+  type PricesInForce,
   type PricingContext,
 } from '../src/pricing.js';
 
-import { MAINNET, MONTH_BLOCKS, v8App } from './fixtures.js';
+import { MAINNET, MONTH_BLOCKS, OWNER, v8App } from './fixtures.js';
 
 const START = { chain: MAINNET, height: 2900000 };
 const app = (cpu: number, ram: number, hdd: number, instances = 3, months = 1) =>
@@ -32,45 +35,134 @@ const context: PricingContext = {
   height: START.height,
 };
 
-test('the worked example from the pricing guide', () => {
-  // (0.75 + 0.25 + 0.10) / 3 = 0.37 per instance, x3 = 1.11/month
-  assert.equal(usdPerMonth(app(0.5, 500, 5), context), 1.11);
-  // small-app discount 0.8 -> 0.888, floored to the $0.99 minimum
-  assert.equal(estimateUsd(app(0.5, 500, 5), DEFAULT_USD_RATES, context), 0.99);
-});
-
-test('bigger apps are priced per resource, discounted by term, and rounded up to .49/.99', () => {
-  // cpu 6 + ram 4 + hdd 2 = 12 / 3 = 4 per instance, x3 = 12
-  assert.equal(usdPerMonth(app(4, 8000, 100), context), 12);
-  // 3 instances and > 3 cpu: medium-app 10% discount, 10.80, rounded up to 10.99
-  assert.equal(estimateUsd(app(4, 8000, 100), DEFAULT_USD_RATES, context), 10.99);
-  // 12 months: 12 x 10.8 = 129.6, 12% off = 114.05, rounded up to 114.49
-  assert.equal(estimateUsd(app(4, 8000, 100, 3, 12), DEFAULT_USD_RATES, context), 114.49);
-  // 4 instances: no hardware discount, 16.00, rounded up to 16.49
-  assert.equal(estimateUsd(app(4, 8000, 100, 4), DEFAULT_USD_RATES, context), 16.49);
-});
-
-test('FLUX amount applies the pay-in-FLUX discount to the rounded USD price at the market rate', () => {
-  const quote = estimateQuote(app(4, 8000, 100), DEFAULT_USD_RATES, 0.05, context);
-  assert.equal(quote.usd, 10.99);
-  assert.equal(quote.flux, 208.81); // 10.99 / 0.05 * 0.95
-  assert.equal(quote.fluxDiscountPercent, 5);
-  assert.equal(quote.usdPerMonth, 10.99);
-  assert.equal(quote.source, 'local-estimate');
-});
-
-test('the consensus floor is far below the USD quote and never shown as a price', () => {
+test("the consensus floor is the chain table's price for the term", () => {
   const spec = app(4, 8000, 100);
-  const minimum = consensusMinimumFlux(spec, context);
   // cpu 1.2 + ram 0.8 + hdd 0.4 = 2.4 / 3 = 0.8 per instance, x3 = 2.4 FLUX/month
-  assert.equal(minimum, 2.4);
-  const quote = estimateQuote(spec, DEFAULT_USD_RATES, 0.05, context);
-  assert.ok(quote.flux > minimum * 10);
+  assert.equal(consensusMinimumFlux(spec, context), 2.4);
   assert.equal(consensusMinimumFlux({ ...spec, expire: 1 }, context), 0.01);
   assert.equal(spec.expire, MONTH_BLOCKS);
 });
 
-test('a quote counts its months from the term the spec buys', () => {
-  assert.equal(estimateQuote(app(1, 1000, 10, 3, 3), DEFAULT_USD_RATES, 0.05, context).months, 3);
-  assert.equal(estimateQuote(app(1, 1000, 10), DEFAULT_USD_RATES, 0.05, context).months, 1);
+test("a v1-v8 spec's months are the term it buys", () => {
+  assert.equal(monthsOf(app(1, 1000, 10, 3, 3), context), 3);
+  assert.equal(monthsOf(app(1, 1000, 10), context), 1);
+});
+
+// What a node serves at GET /v2/apps/prices: the launch prices, a FLUX/USD rate
+// of $0.0653 and the launch modifiers.
+const IN_FORCE: PricesInForce = {
+  pricedAt: { time: 1_800_000_000, height: 2_000_000 },
+  prices: {
+    cpuRate: 142857,
+    memoryRate: 47619,
+    storageRate: 19048,
+    stdPortRate: 0,
+    premPortRate: 1904762,
+    staticIpRate: 1904762,
+    minPrice: 942857,
+    minPriceFluxSats: 1000000,
+    standardPeriodSeconds: 2640000,
+  },
+  fluxUsdPriceE4: 653,
+  modifiers: {
+    fiatMarkupBp: 500,
+    durationBucket1MinSeconds: 7776000,
+    durationBucket1DiscountBp: 300,
+    durationBucket2MinSeconds: 15552000,
+    durationBucket2DiscountBp: 600,
+    durationBucket3MinSeconds: 31536000,
+    durationBucket3DiscountBp: 1200,
+    instanceTier1Breakpoint: 10,
+    instanceTier1SurchargeBp: 500,
+    instanceTier2Breakpoint: 25,
+    instanceTier2SurchargeBp: 1000,
+    instanceTier3Breakpoint: 50,
+    instanceTier3SurchargeBp: 1500,
+  },
+};
+
+const v9App = (instances: number, ttl: number) =>
+  FluxAppSpecBase.getVersionClass(9)!.fromSubmission(
+    {
+      version: 9,
+      name: 'pricedapp',
+      description: 'a priced app',
+      owner: OWNER,
+      instances,
+      ttl,
+      contacts: { email: ['owner@example.com'] },
+      components: {
+        web: {
+          name: 'web',
+          image: 'nginx:1.27',
+          cpu: 2,
+          memory: 4000,
+          rootFsGb: 10,
+          persistentStorage: { sizeGb: 40, mounts: {} },
+          ports: { http: { hostPort: 31000, containerPort: 80 } },
+        },
+      },
+    },
+    { purpose: ValidationPurpose.REGISTRATION, chain: MAINNET, height: IN_FORCE.pricedAt.height },
+  );
+
+test('a v9 registration is priced with the engine the served prices build', async () => {
+  // Fifty instances for a year: an instance tier and a duration bucket apply.
+  const spec = v9App(50, 31536000);
+  const quote = await quoteInForce(IN_FORCE, spec);
+  const breakdown = await PricingEngine.from(IN_FORCE).price(spec, {
+    height: IN_FORCE.pricedAt.height,
+    duration: 31536000,
+    isEncrypted: false,
+  });
+  assert.deepEqual(
+    breakdown.surcharges.map((e) => e.name),
+    ['instance-tier-3'],
+  );
+  assert.deepEqual(
+    breakdown.discounts.map((e) => e.name),
+    ['duration-365d'],
+  );
+  assert.equal(quote.flux, breakdown.total / 1e8);
+  assert.equal(quote.usd, PricingEngine.from(IN_FORCE).fiatPriceOf(breakdown.total));
+  assert.equal(quote.fluxUsdRate, 0.0653);
+  assert.equal(quote.months, 11.95);
+  assert.equal(quote.source, 'prices-in-force');
+});
+
+test('a v9 quote without a FLUX/USD rate has no dollar figure', async () => {
+  const quote = await quoteInForce({ ...IN_FORCE, fluxUsdPriceE4: null }, v9App(3, 2640000));
+  assert.equal(quote.usd, null);
+  assert.equal(quote.usdPerMonth, null);
+  assert.equal(quote.fluxUsdRate, null);
+});
+
+test('the prices in force are read from the v2 route, at the timestamp asked', async (t) => {
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify({ data: IN_FORCE, meta: {} }), { status: 200 });
+  });
+  const node = new FluxClient('https://node.example');
+  assert.deepEqual(await pricesInForce(node), IN_FORCE);
+  await pricesInForce(node, 1_800_000_000_000);
+  assert.deepEqual(asked, [
+    'https://node.example/v2/apps/prices',
+    'https://node.example/v2/apps/prices?timestamp=1800000000000',
+  ]);
+});
+
+test('a node that has no prices in force refuses by name', async (t) => {
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(
+        JSON.stringify({
+          error: { code: 'UNPROCESSABLE', message: 'not active', reason: 'PricingNotActive' },
+        }),
+        { status: 422 },
+      ),
+  );
+  await assert.rejects(pricesInForce(new FluxClient('https://node.example')), /PricingNotActive/);
 });

@@ -21,7 +21,7 @@ import {
   type Chain,
 } from '@runonflux/flux-spec';
 import { deserializeSpec } from '@runonflux/flux-spec-backend';
-import { LegacyPricingEngine } from '@runonflux/flux-spec-policy';
+import { LegacyPricingEngine, PricingEngine } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
 import type { SpecDocument } from './document.js';
 
@@ -86,7 +86,8 @@ export interface Quote {
   usdPerMonth: number | null;
   /** FLUX/USD market rate implied by the quote. */
   fluxUsdRate: number | null;
-  source: 'flux-cloud' | 'local-estimate';
+  /** `flux-cloud`: a node quoted it; `prices-in-force`: priced here from the prices a node serves. */
+  source: 'flux-cloud' | 'prices-in-force';
 }
 
 /** The term a v1-v8 spec states in blocks, or null. */
@@ -153,7 +154,7 @@ function round2(value: number): number {
 }
 
 /**
- * What the local estimate prices against: the chain's rate cards and the
+ * What a v1-v8 price is judged against: the chain's rate cards and the
  * height they are read at (`/apps/deploymentinformation`, `/daemon/getblockcount`).
  */
 export interface PricingContext {
@@ -194,48 +195,53 @@ export function monthsOf(
   );
 }
 
-/** Monthly USD price of a specification with the USD table, as FluxOS prices it. */
-export function usdPerMonth(
-  spec: SpecDocument,
-  context: PricingContext,
-  rates: UsdRates = DEFAULT_USD_RATES,
-): number {
-  return round2(
-    engine(context, rates).monthlyPrice(priced(spec, context.chain), context.height, rates),
+// ---------------------------------------------------------------------------
+// v9: the prices in force, served by a node and priced here.
+// ---------------------------------------------------------------------------
+
+/** The prices in force for a v9 message signed at a time, as a node serves them (`GET /v2/apps/prices`). */
+export interface PricesInForce {
+  /** The moment priced: the signed time in seconds and the next block's height. */
+  pricedAt: { time: number; height: number };
+  /** The price message's values in force: commodity rates and feature fees, in microdollars. */
+  prices: Record<string, number>;
+  /** FLUX/USD × 10000; null with no oracle rate in force. */
+  fluxUsdPriceE4: number | null;
+  /** The price-modifier values in force. */
+  modifiers: Record<string, number>;
+}
+
+/** The prices in force for a v9 message signed at `timestamp` (ms; now when absent). */
+export async function pricesInForce(node: FluxClient, timestamp?: number): Promise<PricesInForce> {
+  return node.getV2<PricesInForce>(
+    `/apps/prices${timestamp === undefined ? '' : `?timestamp=${timestamp}`}`,
+    { timeoutMs: 30000 },
   );
 }
 
 /**
- * Local estimate of the Flux Cloud price for a NEW registration, from flux-spec's
- * pricing engine: the network's own formula, for instant what-if estimates. It does
- * not know about update credits or marketplace multipliers, so the network quote
- * stays authoritative.
+ * A v9 spec's registration price, priced here with flux-spec-policy's engine on
+ * the prices a node served: the figure the node's quote gives a registration
+ * signed at the same time. An update's credit for its unused term is the node's
+ * to work out, so an update is quoted by the node.
  */
-export function estimateQuote(
-  spec: SpecDocument,
-  rates: UsdRates,
-  fluxUsdRate: number,
-  context: PricingContext,
-): Quote {
-  const quote = engine(context, rates, fluxUsdRate).quote(priced(spec, context.chain), {
-    height: context.height,
-  });
-  const months = monthsOf(spec, context);
+export async function quoteInForce(inForce: PricesInForce, spec: DomainSpec): Promise<Quote> {
+  const engine = PricingEngine.from(inForce);
+  const { height } = inForce.pricedAt;
+  const duration = spec.termSeconds({ height });
+  const breakdown = await engine.price(spec, { height, duration, isEncrypted: spec.isEncrypted });
+  const usd = engine.fiatPriceOf(breakdown.total);
+  const months = duration / DEFAULT_LIFETIME_SECONDS;
   return {
-    usd: quote.usd,
-    flux: quote.flux,
-    fluxDiscountPercent: quote.fluxDiscount,
-    expireBlocks: termBlocks(spec),
+    usd,
+    flux: breakdown.total / 1e8,
+    fluxDiscountPercent: 0,
+    expireBlocks: null,
     months: round2(months),
-    usdPerMonth: months > 0 ? round2(quote.usd / months) : quote.usd,
-    fluxUsdRate: Number(fluxUsdRate.toFixed(4)),
-    source: 'local-estimate',
+    usdPerMonth: usd === null || months <= 0 ? usd : round2(usd / months),
+    fluxUsdRate: inForce.fluxUsdPriceE4 === null ? null : inForce.fluxUsdPriceE4 / 10000,
+    source: 'prices-in-force',
   };
-}
-
-export function estimateUsd(spec: SpecDocument, rates: UsdRates, context: PricingContext): number {
-  return engine(context, rates, 1).quote(priced(spec, context.chain), { height: context.height })
-    .usd;
 }
 
 // ---------------------------------------------------------------------------
