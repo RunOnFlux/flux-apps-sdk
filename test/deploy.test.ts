@@ -14,7 +14,7 @@ import utxolib from '@runonflux/utxo-lib';
 import { TransportEnvelope, buildTransportAad } from '@runonflux/flux-spec';
 import { deserializeSpec } from '@runonflux/flux-spec-backend';
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
-import { execute, plan, type Signers } from '../src/deploy.js';
+import { check, execute, plan, type Signers } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
 import type { FluxCloudSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, paymentSignerFromWif } from '../src/signer.js';
@@ -610,5 +610,66 @@ test("a private v9 spec reaches the node only sealed to its attested key, opens 
     assert.equal(outs[0]!.value, 123456789);
   } finally {
     await node.close();
+  }
+});
+
+test('a check needs only the Flux ID: it verifies and prices a v9 spec, and spends nothing', async () => {
+  const node = await unifiedNode({ fee: '123456789' });
+  try {
+    const checked = await check(settingsFor(node.base), OWNER.zelid, v9App());
+    assert.equal(checked.action, 'register');
+    assert.equal(checked.quote.flux, 1.23456789);
+    assert.equal(checked.cleartext.owner, OWNER.zelid);
+    assert.ok(node.routes.includes('/v2/apps/verifications'));
+    assert.ok(node.routes.includes('/v2/apps/quotes'));
+    assert.deepEqual(node.registered, [], 'nothing was submitted');
+    assert.deepEqual(node.broadcast, [], 'nothing was paid');
+    assert.equal('payer' in checked, false, 'a check holds no payer');
+  } finally {
+    await node.close();
+  }
+});
+
+test('a check of a v8 spec verifies it on the v1 routes and prices it there', async () => {
+  const node = await fakeNode(null);
+  try {
+    const checked = await check(settingsFor(node.base), OWNER.zelid, app());
+    assert.equal(checked.action, 'register');
+    assert.equal(node.verified.length, 1);
+    assert.ok(checked.quote.flux > 0);
+    assert.deepEqual(node.registered, []);
+  } finally {
+    await node.close();
+  }
+});
+
+test("a check of a private v8 spec needs the owner's key, and says so", async () => {
+  const node = await fakeNode(null);
+  try {
+    await assert.rejects(
+      check(settingsFor(node.base), OWNER.zelid, app(), { private: true }),
+      /sealed to a key a node gives only its owner's session; check it with the owner's key/,
+    );
+    assert.equal(node.verified.length, 0, 'nothing was sent');
+  } finally {
+    await node.close();
+  }
+});
+
+test('a plan is the check with what its payer holds, funded only when that covers it', async () => {
+  // The payer holds 50 FLUX.
+  for (const [fee, funded] of [
+    ['123456789', true],
+    ['6000000000', false],
+  ] as const) {
+    const node = await unifiedNode({ fee });
+    try {
+      const prepared = await plan(settingsFor(node.base), signers, v9App());
+      assert.equal(prepared.payer, PAYER.fluxAddress);
+      assert.equal(prepared.balanceFlux, 50);
+      assert.equal(prepared.funded, funded, fee);
+    } finally {
+      await node.close();
+    }
   }
 });
