@@ -32,18 +32,15 @@ import {
   TRANSPORT_PURPOSE,
   VIEW_MECHANISM,
   ValidationPurpose,
+  appEventFor,
   appPaymentAddress,
   verifyTransportPubkeyAttestation,
+  type AppMessage,
   type AppSpec,
   type AppSpecClass,
   type Chain,
 } from '@runonflux/flux-spec';
-import {
-  RegisteredSpec,
-  appEventFor,
-  deserializeSpec,
-  type AppMessage,
-} from '@runonflux/flux-spec-backend';
+import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxCloudSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';

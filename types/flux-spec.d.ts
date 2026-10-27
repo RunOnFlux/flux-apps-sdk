@@ -171,34 +171,6 @@ declare module '@runonflux/flux-spec' {
     /** Unix seconds. */
     timestamp: number;
   }): string;
-}
-
-declare module '@runonflux/flux-spec-backend' {
-  import type {
-    AppSpec,
-    AttestedTransportKey,
-    Chain,
-    CryptoProvider,
-    ResourceTotals,
-    TransportCryptoProvider,
-  } from '@runonflux/flux-spec';
-
-  /** A spec as the network registered it, with that registration's chain facts. */
-  export class RegisteredSpec {
-    static deserialize(doc: object, context: { chain: Chain }): RegisteredSpec;
-    readonly spec: AppSpec;
-    readonly hash: string;
-    readonly height: number;
-    readonly name: string;
-    readonly owner: string;
-    readonly isEncrypted: boolean;
-    expiresAt(): { height: number } | { time: number };
-    termSeconds(): number;
-    remainingSeconds(tipBlockTime: number, currentHeight: number): number;
-    resourceTotals(): ResourceTotals | null;
-  }
-
-  export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
 
   /** An unsigned app message: what its owner signs, what a node verifies, and what it submits. */
   export interface AppMessage {
@@ -227,6 +199,27 @@ declare module '@runonflux/flux-spec-backend' {
     extend?: boolean;
     seal?: { provider: CryptoProvider | TransportCryptoProvider; recipient?: AttestedTransportKey };
   }): Promise<AppMessage>;
+}
+
+declare module '@runonflux/flux-spec-backend' {
+  import type { AppSpec, Chain, ResourceTotals } from '@runonflux/flux-spec';
+
+  /** A spec as the network registered it, with that registration's chain facts. */
+  export class RegisteredSpec {
+    static deserialize(doc: object, context: { chain: Chain }): RegisteredSpec;
+    readonly spec: AppSpec;
+    readonly hash: string;
+    readonly height: number;
+    readonly name: string;
+    readonly owner: string;
+    readonly isEncrypted: boolean;
+    expiresAt(): { height: number } | { time: number };
+    termSeconds(): number;
+    remainingSeconds(tipBlockTime: number, currentHeight: number): number;
+    resourceTotals(): ResourceTotals | null;
+  }
+
+  export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
 
   /** The ways a sealed spec's cleartext is handed to a viewer. */
   export const VIEW_MECHANISM: {
