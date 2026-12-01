@@ -148,7 +148,7 @@ interface SealedView {
   appName: string;
   /** Unix milliseconds the node sealed it: half of the view's AAD. */
   timestamp: number;
-  transportEncrypted?: unknown;
+  transportEncrypted?: Parameters<typeof TransportEnvelope.fromJSON>[0];
 }
 
 /**

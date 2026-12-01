@@ -46,6 +46,7 @@ import {
   computeMessageHash,
   computeMessageHashV2,
   deserializeSpec,
+  type StoredSpec,
 } from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxAppsSettings } from './settings.js';
@@ -265,7 +266,7 @@ export async function openPublishedSpec(
   owner: OwnerSigner,
   published: PublishedSpec,
   log: (m: string) => void = () => {},
-): Promise<AppSpec> {
+): Promise<StoredSpec> {
   const registered = RegisteredSpec.deserialize(published, { chain: settings.chain });
   if (!registered.isEncrypted) return registered.spec;
   const mechanism = registered.spec.viewMechanism;
