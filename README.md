@@ -1,4 +1,4 @@
-# @runonflux/flux-cloud
+# @runonflux/flux-apps-sdk
 
 The client for the Flux decentralized cloud: plan a deployment, sign it, pay for it and follow it until its instances run, through the FluxOS API and a Flux Insight explorer.
 
@@ -15,7 +15,7 @@ import {
   plan,
   execute,
   waitForApp,
-} from '@runonflux/flux-cloud';
+} from '@runonflux/flux-apps-sdk';
 
 const settings = { chain: Chain.named('main'), ...MAINNET_ENDPOINTS };
 const signers = {
@@ -32,13 +32,13 @@ await waitForApp(settings, spec.name, { txid: result.txid });
 
 ## Signers
 
-flux-cloud holds no private key. A deployment takes two signers:
+This package holds no private key. A deployment takes two signers:
 
 - **owner** (`OwnerSigner`): the app owner's Flux ID. It signs the registration message and the FluxOS session.
-- **payer** (`PaymentSigner`): a Flux transparent address. flux-cloud drafts the payment unsigned and the signer signs every input.
+- **payer** (`PaymentSigner`): a Flux transparent address. This package drafts the payment unsigned and the signer signs every input.
 
 `ownerSignerFromWif` and `paymentSignerFromWif` sign with keys the caller holds. A wallet supplies its own implementation of the two interfaces.
 
 ## Settings
 
-A front end builds `FluxCloudSettings` from its own inputs: the chain, the FluxOS API, an optional pinned node, the explorers, and the stats and rates services. flux-cloud reads no environment. `MAINNET_ENDPOINTS` holds mainnet's public endpoints.
+A front end builds `FluxAppsSettings` from its own inputs: the chain, the FluxOS API, an optional pinned node, the explorers, and the stats and rates services. It reads no environment. `MAINNET_ENDPOINTS` holds mainnet's public endpoints.

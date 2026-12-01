@@ -3,7 +3,7 @@
  *
  * FluxOS accepts a login phrase it never issued as long as it starts with a
  * 13-digit millisecond timestamp less than 16 hours old, is 40-70 characters
- * long, and is signed by the ZelID (verificationHelperUtils.verifyUserSession).
+ * long, and is signed by the ZelID.
  * That means one signed phrase authenticates against every node on the
  * network, with no login round-trip and no node affinity.
  */

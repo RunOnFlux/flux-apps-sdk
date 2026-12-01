@@ -24,7 +24,7 @@ import { sealView } from '@runonflux/flux-spec-crypto';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
-import type { FluxCloudSettings } from '../src/settings.js';
+import type { FluxAppsSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, type OwnerSigner } from '../src/signer.js';
 import { MAINNET, sealedV8, v8App } from './fixtures.js';
 
@@ -247,7 +247,7 @@ async function balancer(ports: number[], running: number[] = ports) {
   };
 }
 
-function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }): FluxCloudSettings {
+function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }): FluxAppsSettings {
   return {
     chain: MAINNET,
     apiUrl,

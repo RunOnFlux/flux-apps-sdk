@@ -4,14 +4,8 @@
  * Every FluxOS response is `{ status: 'success' | 'error', data }`; `unwrap`
  * turns the error shape into a thrown Error with the node's message.
  *
- * v1 POST bodies are sent as text/plain, never application/json. FluxOS installs
- * `express.json()` globally, but the v1 handlers this server needs
- * (/apps/appregister, /apps/appupdate, /apps/calculatefiatandfluxprice,
- * /apps/verifyapp*specifications, /apps/getpublickey) read the raw request
- * stream themselves on nodes that have not moved them to `req.body`. With a
- * JSON content type the middleware has already consumed the stream, the
- * handler's 'end' listener never fires and the request hangs until a gateway
- * 504. The payload is still JSON text.
+ * v1 POST bodies are JSON text sent as text/plain, the type every FluxOS
+ * release reads them under.
  *
  * The /v2 surface takes JSON and answers `{ data, meta }`, or an HTTP error
  * status with `{ error: { code, message, reason? } }` (`getV2`, `postV2`).

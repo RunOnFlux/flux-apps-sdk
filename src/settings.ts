@@ -1,12 +1,12 @@
 /**
- * Where flux-cloud reaches the network, and which chain's rules it applies.
- * A front end builds these from its own inputs; flux-cloud reads no
+ * Where this package reaches the network, and which chain's rules it applies.
+ * A front end builds these from its own inputs; this package reads no
  * environment.
  */
 
 import type { Chain } from '@runonflux/flux-spec';
 
-export interface FluxCloudSettings {
+export interface FluxAppsSettings {
   /** The chain whose rules specs are judged and priced by (fluxd's name: main, testnet, labnet). */
   chain: Chain;
   /** Load-balanced FluxOS API, fine for reads and price quotes. */

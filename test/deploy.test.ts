@@ -20,7 +20,7 @@ import {
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { check, execute, plan, type Signers } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
-import type { FluxCloudSettings } from '../src/settings.js';
+import type { FluxAppsSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, paymentSignerFromWif } from '../src/signer.js';
 import { MAINNET, v8App } from './fixtures.js';
 
@@ -289,7 +289,7 @@ async function fakeNode(
   };
 }
 
-function settingsFor(base: string, chain = MAINNET): FluxCloudSettings {
+function settingsFor(base: string, chain = MAINNET): FluxAppsSettings {
   return {
     chain,
     apiUrl: base,

@@ -1,8 +1,14 @@
 {
-  "name": "@runonflux/flux-cloud",
+  "name": "@runonflux/flux-apps-sdk",
   "version": "0.1.0",
-  "description": "Client for the Flux decentralized cloud: plan, sign, pay for and follow app deployments through the FluxOS API and a Flux explorer.",
+  "description": "Deploy, pay for and manage apps on Flux: plan, sign, pay for and follow app deployments through the FluxOS API and a Flux explorer.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RunOnFlux/flux-apps-sdk.git"
+  },
+  "homepage": "https://github.com/RunOnFlux/flux-apps-sdk#readme",
+  "bugs": "https://github.com/RunOnFlux/flux-apps-sdk/issues",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

@@ -14,7 +14,7 @@ import { MAINNET, sealedV8, v8App } from './fixtures.js';
 
 const START = { chain: MAINNET, height: 2900000 };
 
-/** What enterpriseHelper.js does on the node with the key we sent. */
+/** What an ArcaneOS node does with the key it is sent. */
 function nodeSideEncrypt(plaintext: string, base64AesKey: string): string {
   const key = Buffer.from(base64AesKey, 'base64');
   const nonce = randomBytes(12);

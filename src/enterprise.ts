@@ -96,7 +96,7 @@ export async function agreedAppPublicKey(
 
 /**
  * Decrypt a node's session-encrypted payload: base64(nonce(12) || ciphertext || tag(16))
- * under an AES-256-GCM key we generated (enterpriseHelper.js encryptWithAesSession).
+ * under an AES-256-GCM key we generated.
  */
 export function decryptSessionPayload(base64Payload: string, aesKey: Buffer): string {
   const raw = Buffer.from(base64Payload, 'base64');

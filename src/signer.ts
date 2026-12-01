@@ -1,5 +1,5 @@
 /**
- * Signers. flux-cloud holds no private key: a deployment is handed an owner
+ * Signers. This package holds no private key: a deployment is handed an owner
  * signer, which signs as the app owner's Flux ID, and a payment signer, which
  * signs the payment from a Flux transparent address. A key in a wallet signs
  * through the wallet; `ownerSignerFromWif` and `paymentSignerFromWif` sign

@@ -1,6 +1,6 @@
 /**
  * App specification documents as the network carries them, of any version.
- * flux-spec reads and judges them; flux-cloud only moves them.
+ * flux-spec reads and judges them; this package only moves them.
  */
 
 export interface SpecDocument {

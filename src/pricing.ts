@@ -1,7 +1,7 @@
 /**
  * Pricing.
  *
- * Flux Cloud has two price tables and this server deliberately quotes only one:
+ * A v1-v8 app has two price tables, and only one is quoted:
  *
  *   USD table   what Flux Cloud (home.runonflux.io) charges. Per-resource USD
  *               rates, a $0.99 minimum, hardware and term discounts, converted
@@ -10,9 +10,9 @@
  *               THIS IS THE PRICE.
  *
  *   chain table what consensus enforces as the bare minimum for a message to
- *               be accepted (messageVerifier.js). It has no USD floor and is
- *               several times lower. It is used here only as a safety guard
- *               before broadcasting a payment, never shown as a quote.
+ *               be accepted. It has no USD floor and is several times lower.
+ *               It is used here only as a safety guard before broadcasting a
+ *               payment, never shown as a quote.
  */
 
 import {
@@ -38,7 +38,7 @@ export interface UsdRates {
   minUSDPrice: number;
 }
 
-/** Bundled fallback, identical to ZelBack/config/default.js `usdprice` (Sept 2026). */
+/** The USD rates a quote falls back to when no node answers one. */
 export const DEFAULT_USD_RATES: UsdRates = {
   cpu: 0.15,
   ram: 0.05,

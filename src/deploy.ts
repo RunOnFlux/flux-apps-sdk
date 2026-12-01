@@ -48,7 +48,7 @@ import {
   deserializeSpec,
 } from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
-import type { FluxCloudSettings } from './settings.js';
+import type { FluxAppsSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
 import type { PublishedSpec, SpecDocument } from './document.js';
 import { Explorer, draftPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
@@ -86,11 +86,11 @@ export interface ChainTip {
   time: number;
 }
 
-export function api(settings: FluxCloudSettings): FluxClient {
+export function api(settings: FluxAppsSettings): FluxClient {
   return new FluxClient(settings.apiUrl, settings.requestTimeoutMs);
 }
 
-export function explorer(settings: FluxCloudSettings): Explorer {
+export function explorer(settings: FluxAppsSettings): Explorer {
   return new Explorer(settings.explorerUrls);
 }
 
@@ -211,7 +211,7 @@ export function pickInstance(
  * `nodeUrl` is used alone.
  */
 export async function selectNodes(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   {
     arcane = false,
     count = 3,
@@ -264,7 +264,7 @@ const VIEWERS: Record<
  * the app's owner can ask.
  */
 export async function openPublishedSpec(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   owner: OwnerSigner,
   published: PublishedSpec,
   log: (m: string) => void = () => {},
@@ -275,13 +275,12 @@ export async function openPublishedSpec(
   const view = mechanism == null ? undefined : VIEWERS[mechanism];
   if (!view) {
     throw new Error(
-      `${published.name} is sealed for viewing by ${String(mechanism)}, which flux-cloud cannot open.`,
+      `${published.name} is sealed for viewing by ${String(mechanism)}, which flux-apps-sdk cannot open.`,
     );
   }
 
-  // The owner's session goes only to nodes already running the app, or to a
-  // pinned node. They hold its opened spec anyway, and running a private app
-  // shows a node is ArcaneOS, which its own report of its version does not.
+  // The owner's session goes only to nodes already running the app, which hold
+  // its opened spec anyway, or to a pinned node.
   const nodes = settings.nodeUrl
     ? [new FluxClient(settings.nodeUrl, settings.requestTimeoutMs)]
     : (await appLocations(api(settings), published.name)).slice(0, 3).flatMap((location) => {
@@ -391,7 +390,7 @@ async function sealOn(
     return { provider: await HpkeTransportProvider.create(), recipient };
   }
   throw new Error(
-    `${spec.name} is a private spec viewed by ${String(spec.viewMechanism)}, which flux-cloud cannot seal.`,
+    `${spec.name} is a private spec viewed by ${String(spec.viewMechanism)}, which flux-apps-sdk cannot seal.`,
   );
 }
 
@@ -421,7 +420,7 @@ export function messageHashOf(message: AppMessage, signature: string): string {
 
 /** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */
 async function messageAt(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   node: FluxClient,
   fields: { action: Plan['action']; spec: AppSpec; extend: boolean; sealKey?: string | undefined },
   timestamp: number,
@@ -495,7 +494,7 @@ function unifiedQuote(price: UnifiedPrice, spec: AppSpec, height: number): Quote
  * has an update buy a new term.
  */
 export async function check(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   owner: CheckOwner,
   input: SpecDocument,
   options: {
@@ -624,7 +623,7 @@ export async function check(
  * `input` for the owner signer's Flux ID, and whether the payer can pay it.
  */
 export async function plan(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   signers: Signers,
   input: SpecDocument,
   options: {
@@ -666,7 +665,7 @@ export interface DeployResult {
  * `maxFlux`, the figure a plan reports as `requiredFlux`.
  */
 export async function execute(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   signers: Signers,
   prepared: Plan,
   log: (m: string) => void = () => {},
@@ -789,7 +788,7 @@ export interface WaitResult {
  * Returns partial progress on timeout so a caller can simply call again.
  */
 export async function waitForApp(
-  settings: FluxCloudSettings,
+  settings: FluxAppsSettings,
   name: string,
   options: {
     txid?: string | undefined;
