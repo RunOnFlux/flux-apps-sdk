@@ -221,6 +221,25 @@ declare module '@runonflux/flux-spec-backend' {
 
   export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
 
+  /** The hash a node gives a v1-v8 app message: sha256 of its signature payload and signature. */
+  export function computeMessageHash(
+    type: string,
+    appEventVersion: number,
+    formattedSpec: object,
+    timestamp: number,
+    signature: string,
+  ): string;
+
+  /** The hash a node gives a v9 app message: sha256 of its signature payload and the signature's bytes. */
+  export function computeMessageHashV2(
+    type: string,
+    appEventVersion: number,
+    contentHash: string,
+    timestamp: number,
+    extend: boolean,
+    signature: string,
+  ): string;
+
   /** The ways a sealed spec's cleartext is handed to a viewer. */
   export const VIEW_MECHANISM: {
     readonly HPKE_VIEW: string;

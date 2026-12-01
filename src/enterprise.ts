@@ -29,8 +29,8 @@ import {
 } from '@runonflux/flux-spec';
 import { HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxClient } from './fluxapi.js';
-import type { Session } from './session.js';
-import type { OwnerSigner } from './signer.js';
+import { createSession, type Session } from './session.js';
+import { generateIdentity, ownerSignerFromWif, type OwnerSigner } from './signer.js';
 
 /** What a v8 private app keeps sealed: its components and contacts. */
 export interface PrivateContent {
@@ -44,14 +44,54 @@ function toPublicKey(raw: string): KeyObject {
   return createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' });
 }
 
-/** The node key a private app is sealed to, for one owner and app name. Needs the owner's session. */
+/** The node key a private app is sealed to, for one owner and app name. Needs a user session. */
 export function appPublicKey(
-  node: FluxClient,
+  node: Pick<FluxClient, 'post'>,
   session: Session,
   owner: string,
   name: string,
 ): Promise<string> {
   return node.post<string>('/apps/getpublickey', { owner, name }, { session, timeoutMs: 60000 });
+}
+
+/**
+ * The key a private v8 app is sealed to, taken only when at least `minimum`
+ * ArcaneOS nodes return the same one and none returns another: a single node's
+ * answer would let that node have the components sealed to a key of its own.
+ * The nodes are asked with a throwaway identity, so the owner's session, valid
+ * on every node for hours, is not handed to nodes picked for this.
+ */
+export async function agreedAppPublicKey(
+  nodes: Array<Pick<FluxClient, 'post'>>,
+  owner: string,
+  name: string,
+  { minimum = 2 }: { minimum?: number } = {},
+): Promise<string> {
+  const session = await createSession(ownerSignerFromWif(generateIdentity().wif));
+  const answers = await Promise.all(
+    nodes.map(async (node) => {
+      try {
+        const raw = await appPublicKey(node, session, owner, name);
+        const der = toPublicKey(raw).export({ type: 'spki', format: 'der' }).toString('base64');
+        return { raw, der };
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  const keys = answers.filter((answer) => answer !== undefined);
+  if (new Set(keys.map((answer) => answer.der)).size > 1) {
+    throw new Error(
+      `ArcaneOS nodes returned different sealing keys for ${name}; nothing was sealed. Try again.`,
+    );
+  }
+  const [agreed] = keys;
+  if (!agreed || keys.length < minimum) {
+    throw new Error(
+      `${keys.length} of ${nodes.length} ArcaneOS nodes returned ${name}'s sealing key; ${minimum} must agree before its components are sealed to it. Try again.`,
+    );
+  }
+  return agreed.raw;
 }
 
 /**

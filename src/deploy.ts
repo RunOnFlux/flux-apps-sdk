@@ -41,15 +41,20 @@ import {
   type AppSpecClass,
   type Chain,
 } from '@runonflux/flux-spec';
-import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
+import {
+  RegisteredSpec,
+  computeMessageHash,
+  computeMessageHashV2,
+  deserializeSpec,
+} from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxCloudSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
 import type { PublishedSpec, SpecDocument } from './document.js';
 import { Explorer, draftPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
-import { FluxClient, findHealthyNodes, type HealthyNode } from './fluxapi.js';
+import { FluxClient, findHealthyNodes, instanceEndpoint, type HealthyNode } from './fluxapi.js';
 import { currentSession } from './session.js';
-import { appPublicKey, fetchPrivateSpec, fetchSpecView } from './enterprise.js';
+import { agreedAppPublicKey, fetchPrivateSpec, fetchSpecView } from './enterprise.js';
 import {
   consensusMinimumFlux,
   quoteFromNetwork,
@@ -158,6 +163,46 @@ export async function appLocations(client: FluxClient, name: string): Promise<Lo
 }
 
 /**
+ * The instance to send an owner-authenticated call to: the first running one,
+ * or the one the caller names, which must be in the app's own location list,
+ * so the owner's session goes to no host the caller merely names. A bare IP
+ * matches an instance on any port.
+ */
+export function pickInstance(
+  name: string,
+  locations: Array<Pick<Location, 'ip'>>,
+  nodeIp?: string,
+): string {
+  const wanted = nodeIp?.trim();
+  if (!wanted) {
+    const first = locations[0]?.ip;
+    if (!first) throw new Error(`${name} has no running instance.`);
+    return first;
+  }
+  const wantedEndpoint = instanceEndpoint(wanted);
+  const hostOnly = !wanted.includes(':');
+  const found = locations.find((location) => {
+    let endpoint: string;
+    try {
+      endpoint = instanceEndpoint(location.ip);
+    } catch {
+      return false;
+    }
+    return (
+      endpoint === wantedEndpoint ||
+      (hostOnly && endpoint.startsWith(`${wantedEndpoint.replace(/:\d+$/, '')}:`))
+    );
+  });
+  if (!found) {
+    const running = locations.map((location) => location.ip).join(', ');
+    throw new Error(
+      `${wanted} is not running ${name}. Pass the address of one of its instances${running ? `: ${running}` : ''}.`,
+    );
+  }
+  return found.ip;
+}
+
+/**
  * Where to send a registration. The load balancer at `apiUrl` comes first:
  * sessions are self-signed and valid on every node, so no affinity is needed
  * and it is the most reliable front door. If it refuses, a few healthy nodes
@@ -234,18 +279,33 @@ export async function openPublishedSpec(
     );
   }
 
+  // The owner's session goes only to nodes already running the app, or to a
+  // pinned node. They hold its opened spec anyway, and running a private app
+  // shows a node is ArcaneOS, which its own report of its version does not.
+  const nodes = settings.nodeUrl
+    ? [new FluxClient(settings.nodeUrl, settings.requestTimeoutMs)]
+    : (await appLocations(api(settings), published.name)).slice(0, 3).flatMap((location) => {
+        try {
+          return [new FluxClient(instanceEndpoint(location.ip), settings.requestTimeoutMs)];
+        } catch {
+          return [];
+        }
+      });
+  if (!nodes.length) {
+    throw new Error(
+      `${published.name} has no running instance to open it; its spec can be read once one runs.`,
+    );
+  }
   let lastError: unknown;
-  for (const source of await selectNodes(settings, { arcane: true, log })) {
-    for (const node of await source()) {
-      try {
-        return deserializeSpec(await view(node, owner, published), { chain: settings.chain });
-      } catch (error) {
-        lastError = error;
-        if (!isNodeSideFailure(error)) throw error;
-        log(
-          `${node.baseUrl} could not open ${published.name} (${(error as Error).message}), trying another node`,
-        );
-      }
+  for (const node of nodes) {
+    try {
+      return deserializeSpec(await view(node, owner, published), { chain: settings.chain });
+    } catch (error) {
+      lastError = error;
+      if (!isNodeSideFailure(error)) throw error;
+      log(
+        `${node.baseUrl} could not open ${published.name} (${(error as Error).message}), trying another node`,
+      );
     }
   }
   throw new Error(
@@ -274,6 +334,8 @@ export interface Check {
   warnings: string[];
   /** The node that verified the spec, and that the message is submitted to. */
   node: FluxClient;
+  /** A private v8 spec only: the node key the ArcaneOS nodes agreed it is sealed to. */
+  sealKey?: string;
 }
 
 /** A check with what its payer holds. */
@@ -284,9 +346,7 @@ export interface Plan extends Check {
 }
 
 /**
- * The owner a check is made for: the signer, or a Flux ID alone. A Flux ID
- * checks every spec but a private v8 one, which is sealed to a key a node gives
- * only its owner's session.
+ * The owner a check is made for: the signer, or a Flux ID alone.
  */
 export type CheckOwner = OwnerSigner | string;
 
@@ -294,25 +354,20 @@ const fluxIdOf = (owner: CheckOwner): string => (typeof owner === 'string' ? own
 
 /**
  * The seal a private spec's message takes on `node`, by its view mechanism: the
- * node key the app is sealed to under the enterprise key; a fresh transport
- * provider and the network's attested transport key under the HPKE view.
- * Undefined for a cleartext spec.
+ * node key the ArcaneOS nodes agreed the app is sealed to (`sealKey`) under the
+ * enterprise key; a fresh transport provider and the network's attested
+ * transport key under the HPKE view. Undefined for a cleartext spec.
  */
 async function sealOn(
   node: FluxClient,
   spec: AppSpec,
-  owner: CheckOwner,
   chain: Chain,
+  sealKey: string | undefined,
 ): Promise<Parameters<typeof appEventFor>[0]['seal']> {
   if (!spec.isEncrypted) return undefined;
   if (spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY) {
-    if (typeof owner === 'string') {
-      throw new Error(
-        `${spec.name} is a private v8 spec, sealed to a key a node gives only its owner's session; check it with the owner's key.`,
-      );
-    }
-    const key = await appPublicKey(node, await currentSession(owner), spec.owner, spec.name);
-    return { provider: await EnterpriseSealProvider.fromPublicKey(key) };
+    if (sealKey === undefined) throw new Error(`No agreed sealing key for ${spec.name}.`);
+    return { provider: await EnterpriseSealProvider.fromPublicKey(sealKey) };
   }
   if (spec.viewMechanism === VIEW_MECHANISM.HPKE_VIEW) {
     const offered = await node.get<{ publicKey: string; timestamp: number; attestation: string }>(
@@ -340,15 +395,38 @@ async function sealOn(
   );
 }
 
+/**
+ * The hash a node gives `message` signed with `signature`. The payment carries
+ * this hash, so it pays for the message that was signed whatever a node answers.
+ */
+export function messageHashOf(message: AppMessage, signature: string): string {
+  const sent = message.submission(signature) as Record<string, unknown>;
+  return typeof sent.contentHash === 'string'
+    ? computeMessageHashV2(
+        sent.type as string,
+        sent.version as number,
+        sent.contentHash,
+        sent.timestamp as number,
+        sent.extend as boolean,
+        signature,
+      )
+    : computeMessageHash(
+        sent.type as string,
+        sent.version as number,
+        sent.appSpecification as object,
+        sent.timestamp as number,
+        signature,
+      );
+}
+
 /** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */
 async function messageAt(
   settings: FluxCloudSettings,
-  owner: CheckOwner,
   node: FluxClient,
-  fields: { action: Plan['action']; spec: AppSpec; extend: boolean },
+  fields: { action: Plan['action']; spec: AppSpec; extend: boolean; sealKey?: string | undefined },
   timestamp: number,
 ): Promise<AppMessage> {
-  const seal = await sealOn(node, fields.spec, owner, settings.chain);
+  const seal = await sealOn(node, fields.spec, settings.chain, fields.sealKey);
   return appEventFor({
     type: fields.action === 'update' ? TRANSPORT_PURPOSE.UPDATE : TRANSPORT_PURPOSE.REGISTER,
     spec: fields.spec,
@@ -456,16 +534,23 @@ export async function check(
   const plannedAt = Date.now();
   let node: FluxClient | undefined;
   let message: AppMessage | undefined;
+  let sealKey: string | undefined;
   let lastError: unknown;
   for (const source of nodeSources) {
     if (node) break;
-    for (const attempt of await source()) {
+    const attempts = await source();
+    if (spec.isEncrypted && spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY && !sealKey) {
+      // A pinned node is trusted alone, as it is for everything else.
+      sealKey = await agreedAppPublicKey(attempts, spec.owner, spec.name, {
+        minimum: settings.nodeUrl ? 1 : 2,
+      });
+    }
+    for (const attempt of attempts) {
       try {
         const candidate = await messageAt(
           settings,
-          owner,
           attempt,
-          { action, spec, extend },
+          { action, spec, extend, sealKey },
           plannedAt,
         );
         await verifyOn(attempt, spec, candidate);
@@ -530,6 +615,7 @@ export async function check(
     requiredFlux: toFlux(requiredSat),
     warnings,
     node,
+    ...(sealKey === undefined ? {} : { sealKey }),
   };
 }
 
@@ -600,7 +686,7 @@ export async function execute(
   const { node, spec } = prepared;
   const unified = spec.pricingModel === PricingModel.UNIFIED;
   const timestamp = Date.now();
-  const message = await messageAt(settings, signers.owner, node, prepared, timestamp);
+  const message = await messageAt(settings, node, prepared, timestamp);
 
   const lb = api(settings);
   let amountSat: number;
@@ -637,7 +723,8 @@ export async function execute(
   const signature = await signers.owner.signMessage(message.signaturePayload);
   const session = await currentSession(signers.owner);
   const submission = message.submission(signature);
-  const hash = unified
+  const hash = messageHashOf(message, signature);
+  const answered = unified
     ? (
         await node.postV2<{ hash: string }>('/apps/submissions', submission, {
           session,
@@ -649,8 +736,10 @@ export async function execute(
         submission,
         { session, timeoutMs: 180000 },
       );
-  if (typeof hash !== 'string' || hash.length !== 64) {
-    throw new Error(`Node returned an unexpected message hash: ${JSON.stringify(hash)}`);
+  if (answered !== hash) {
+    throw new Error(
+      `${node.baseUrl} answered with message hash ${JSON.stringify(answered)}, but the signed message hashes to ${hash}; nothing was paid.`,
+    );
   }
   log(`message broadcast, hash ${hash}`);
 

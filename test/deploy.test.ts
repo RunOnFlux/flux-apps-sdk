@@ -12,7 +12,11 @@ import {
 } from 'node:crypto';
 import utxolib from '@runonflux/utxo-lib';
 import { TransportEnvelope, buildTransportAad } from '@runonflux/flux-spec';
-import { deserializeSpec } from '@runonflux/flux-spec-backend';
+import {
+  computeMessageHash,
+  computeMessageHashV2,
+  deserializeSpec,
+} from '@runonflux/flux-spec-backend';
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { check, execute, plan, type Signers } from '../src/deploy.js';
 import type { PublishedSpec, SpecDocument } from '../src/document.js';
@@ -47,7 +51,6 @@ interface UnifiedNode {
 }
 
 const HEIGHT = 2900000;
-const MESSAGE_HASH = 'd'.repeat(64);
 /** One day of 30-second blocks after HEIGHT. */
 const TIP = { height: HEIGHT + 2880, time: 1790000000 };
 
@@ -74,6 +77,31 @@ async function fakeNode(
   const sent: string[] = [];
   const opened: Array<Record<string, unknown>> = [];
   const quoted: Message[] = [];
+  const hashes: string[] = [];
+  const listening = { port: 0 };
+  /** The hash the node answers a submission with; unset, the message's own, as FluxOS gives it. */
+  const answer: { hash?: string } = {};
+  const hashOf = (message: Message) => {
+    const hash =
+      message.contentHash === undefined
+        ? computeMessageHash(
+            message.type,
+            message.version,
+            message.appSpecification,
+            message.timestamp,
+            message.signature!,
+          )
+        : computeMessageHashV2(
+            message.type,
+            message.version,
+            message.contentHash,
+            message.timestamp,
+            message.extend!,
+            message.signature!,
+          );
+    hashes.push(hash);
+    return hash;
+  };
   const unwrap = (wrapped: Buffer) =>
     Buffer.from(
       privateDecrypt(
@@ -158,7 +186,7 @@ async function fakeNode(
         body: body as unknown as Message,
         zelidauth: req.headers.zelidauth as string,
       });
-      return v2(201, { data: { hash: MESSAGE_HASH } });
+      return v2(201, { data: { hash: answer.hash ?? hashOf(body as unknown as Message) } });
     }
     if (url === '/apps/appregister' || url === '/apps/appupdate') {
       registered.push({
@@ -166,7 +194,7 @@ async function fakeNode(
         body: body as unknown as Message,
         zelidauth: req.headers.zelidauth as string,
       });
-      return reply(MESSAGE_HASH);
+      return reply(answer.hash ?? hashOf(body as unknown as Message));
     }
     if (url.startsWith('/apps/transportpubkey/') && unified.transport) {
       const { pathname, searchParams } = new URL(url, 'http://node');
@@ -196,6 +224,12 @@ async function fakeNode(
       broadcast.push((body as unknown as { rawtx: string }).rawtx);
       return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
     }
+    if (url === '/daemon/viewdeterministiczelnodelist') {
+      return reply([{ ip: `127.0.0.1:${listening.port}`, network: 'ipv4', tier: 'CUMULUS' }]);
+    }
+    if (url === '/flux/connectedpeersinfo') return reply(new Array(8).fill({}));
+    if (url === '/flux/incomingconnectionsinfo') return reply(new Array(4).fill({}));
+    if (url === '/flux/info') return reply({ flux: { arcaneVersion: '1.0.0' } });
     if (url === '/daemon/getinfo') return reply({ blocks: HEIGHT });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
     if (url === '/daemon/getblockheader/tip') return reply({ height: TIP.height, time: TIP.time });
@@ -236,7 +270,8 @@ async function fakeNode(
     return reply({ message: 'not found' }, 'error');
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  listening.port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${listening.port}`;
   return {
     base,
     verified,
@@ -248,6 +283,8 @@ async function fakeNode(
     sent,
     opened,
     open,
+    hashes,
+    answer,
     close: () => new Promise((r) => server.close(r)),
   };
 }
@@ -345,8 +382,23 @@ test('a deployment pays the network address with the message hash last', async (
     );
     assert.equal(
       Buffer.from(utxolib.script.nullData.output.decode(outs.at(-1)!.script)).toString('utf8'),
-      MESSAGE_HASH,
+      node.hashes[0],
     );
+  } finally {
+    await node.close();
+  }
+});
+
+test('a node that answers a submission with another message hash is refused before anything is paid', async () => {
+  const node = await fakeNode(null);
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, app());
+    node.answer.hash = 'd'.repeat(64);
+    await assert.rejects(
+      execute(settingsFor(node.base), signers, prepared),
+      /the signed message hashes to [0-9a-f]{64}; nothing was paid/,
+    );
+    assert.deepEqual(node.broadcast, []);
   } finally {
     await node.close();
   }
@@ -643,14 +695,30 @@ test('a check of a v8 spec verifies it on the v1 routes and prices it there', as
   }
 });
 
-test("a check of a private v8 spec needs the owner's key, and says so", async () => {
+test('a private v8 spec is not sealed to a key fewer than two ArcaneOS nodes give, unless a node is pinned', async () => {
   const node = await fakeNode(null);
   try {
     await assert.rejects(
-      check(settingsFor(node.base), OWNER.zelid, app(), { private: true }),
-      /sealed to a key a node gives only its owner's session; check it with the owner's key/,
+      check({ ...settingsFor(node.base), nodeUrl: undefined }, OWNER.zelid, app(), {
+        private: true,
+      }),
+      /1 of 1 ArcaneOS nodes returned vault's sealing key; 2 must agree/,
     );
     assert.equal(node.verified.length, 0, 'nothing was sent');
+  } finally {
+    await node.close();
+  }
+});
+
+test('a Flux ID alone checks a private v8 spec, sealed to the key the node gives', async () => {
+  const node = await fakeNode(null);
+  try {
+    const cleartext = app();
+    const checked = await check(settingsFor(node.base), OWNER.zelid, cleartext, { private: true });
+    assert.equal(checked.action, 'register');
+    const [submitted] = node.verified;
+    assert.deepEqual(node.open(submitted!.enterprise).compose, cleartext.compose);
+    assert.deepEqual(node.registered, []);
   } finally {
     await node.close();
   }

@@ -225,14 +225,18 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
   };
 }
 
-/** A load balancer whose deterministic node list is `ports`. */
-async function balancer(ports: number[]) {
-  const server = createServer((_req, res) => {
+/**
+ * A load balancer whose deterministic node list is `ports`, and whose app
+ * locations are `running` (every node in the list unless given).
+ */
+async function balancer(ports: number[], running: number[] = ports) {
+  const server = createServer((req, res) => {
+    const listed = (req.url ?? '').startsWith('/apps/location/') ? running : ports;
     res.setHeader('Content-Type', 'application/json');
     res.end(
       JSON.stringify({
         status: 'success',
-        data: ports.map((port) => ({ ip: `127.0.0.1:${port}`, tier: 'CUMULUS', network: 'ipv4' })),
+        data: listed.map((port) => ({ ip: `127.0.0.1:${port}`, tier: 'CUMULUS', network: 'ipv4' })),
       }),
     );
   });
@@ -379,5 +383,36 @@ test('a busy node is passed over for the next ArcaneOS node; a refusal is final'
     assert.equal(reads(), 3);
   } finally {
     await Promise.all([...nodes.map((n) => n.close()), lb.close()]);
+  }
+});
+
+test("the owner's session goes only to nodes running the app", async () => {
+  const records: PublishedSpec[] = [];
+  const running = await arcaneNode(records);
+  const idle = await arcaneNode(records);
+  records.push(await publishedV8(running.pem));
+  const lb = await balancer([idle.port, running.port], [running.port]);
+  try {
+    const opened = await openPublishedSpec(settingsFor({ apiUrl: lb.base }), owner, records[0]!);
+    assert.equal(canonical(opened), canonical(cleartextOf(v8Doc())));
+    assert.equal(running.reads(), 1);
+    assert.equal(idle.reads(), 0, 'a node not running the app was sent the session');
+  } finally {
+    await Promise.all([running.close(), idle.close(), lb.close()]);
+  }
+});
+
+test('a private app with no running instance is not opened, and no node is sent the session', async () => {
+  const v9 = await publishedV9();
+  const node = await arcaneNode([v9]);
+  const lb = await balancer([node.port], []);
+  try {
+    await assert.rejects(
+      openPublishedSpec(settingsFor({ apiUrl: lb.base }), owner, v9),
+      /vault9 has no running instance/,
+    );
+    assert.equal(node.reads(), 0);
+  } finally {
+    await Promise.all([node.close(), lb.close()]);
   }
 });
