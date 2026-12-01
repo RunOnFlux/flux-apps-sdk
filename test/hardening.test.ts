@@ -7,9 +7,10 @@ import { deserializeSpec } from '@runonflux/flux-spec-backend';
 import { messageHashOf, pickInstance } from '../src/deploy.js';
 import { agreedAppPublicKey } from '../src/enterprise.js';
 import { instanceEndpoint } from '../src/fluxapi.js';
+import { generateIdentity } from '../src/signer.js';
 import { MAINNET } from './fixtures.js';
 
-/** cloudmcp's own update at height 3096903, as the network stores it, with the hash it gave it. */
+/** A real app update message at height 3096903, as the network stores it, with the hash the network gave it. */
 const onChain = JSON.parse(
   readFileSync(new URL('./cloudmcp-update.json', import.meta.url), 'utf8'),
 ) as {
@@ -88,7 +89,7 @@ function fakeNode(answer: string | Error, sessions: Array<{ zelid: string }> = [
 
 test('the sealing key is taken only when ArcaneOS nodes agree on it, asked with a throwaway session', async () => {
   const key = pemKey();
-  const owner = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
+  const owner = generateIdentity().zelid;
 
   const sessions: Array<{ zelid: string }> = [];
   const agreed = await agreedAppPublicKey(

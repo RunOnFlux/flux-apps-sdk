@@ -248,8 +248,8 @@ export interface HealthyNode extends NodeCandidate {
 
 /**
  * Probe random nodes until `count` of them meet the peer thresholds. With
- * `arcane` only ArcaneOS nodes qualify: they alone hold the key that
- * decrypts enterprise specifications, so only they can validate or accept one.
+ * `arcane` only ArcaneOS nodes qualify: only they can open a private
+ * specification, so only they can validate or accept one.
  */
 export async function findHealthyNodes(
   api: FluxClient,

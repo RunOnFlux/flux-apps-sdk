@@ -58,8 +58,8 @@ export function appPublicKey(
  * The key a private v8 app is sealed to, taken only when at least `minimum`
  * ArcaneOS nodes return the same one and none returns another: a single node's
  * answer would let that node have the components sealed to a key of its own.
- * The nodes are asked with a throwaway identity, so the owner's session, valid
- * on every node for hours, is not handed to nodes picked for this.
+ * The nodes are asked with a throwaway identity, so the owner's session goes to
+ * no node picked for this.
  */
 export async function agreedAppPublicKey(
   nodes: Array<Pick<FluxClient, 'post'>>,

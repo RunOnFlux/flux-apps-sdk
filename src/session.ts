@@ -1,12 +1,4 @@
-/**
- * FluxOS sessions.
- *
- * FluxOS accepts a login phrase it never issued as long as it starts with a
- * 13-digit millisecond timestamp less than 16 hours old, is 40-70 characters
- * long, and is signed by the ZelID.
- * That means one signed phrase authenticates against every node on the
- * network, with no login round-trip and no node affinity.
- */
+/** FluxOS sessions an owner signs for itself. */
 
 import { randomBytes } from 'node:crypto';
 import type { OwnerSigner } from './signer.js';
@@ -23,6 +15,7 @@ export async function createSession(owner: OwnerSigner): Promise<Session> {
   return { zelid: owner.fluxId, signature: await owner.signMessage(loginPhrase), loginPhrase };
 }
 
+// Well inside the age FluxOS accepts a session for.
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const sessions = new WeakMap<OwnerSigner, { session: Session; issuedAt: number }>();
 

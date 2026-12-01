@@ -125,7 +125,7 @@ export function selectSpendable(utxos: Utxo[]): Utxo[] {
   });
 }
 
-/** 148 bytes per p2pkh input, 34 per standard output, 10 overhead, plus the OP_RETURN. */
+/** A transaction's size in bytes, for its fee. */
 export function estimateSize(
   inputCount: number,
   outputCount: number,
@@ -142,7 +142,7 @@ export interface InputSelection {
   change: number;
 }
 
-/** Greedily pick the fewest inputs covering amount + fee, recomputing the fee as inputs are added. */
+/** The fewest inputs that cover the amount and the fee. */
 export function selectInputs(
   utxos: Utxo[],
   amountSat: number,

@@ -1,18 +1,8 @@
 /**
- * Pricing.
- *
- * A v1-v8 app has two price tables, and only one is quoted:
- *
- *   USD table   what Flux Cloud (home.runonflux.io) charges. Per-resource USD
- *               rates, a $0.99 minimum, hardware and term discounts, converted
- *               to FLUX at market rate with a 5% discount for paying in FLUX.
- *               Served by every node at POST /apps/calculatefiatandfluxprice.
- *               THIS IS THE PRICE.
- *
- *   chain table what consensus enforces as the bare minimum for a message to
- *               be accepted. It has no USD floor and is several times lower.
- *               It is used here only as a safety guard before broadcasting a
- *               payment, never shown as a quote.
+ * Pricing. A v1-v8 app is quoted at Flux Cloud's USD price
+ * (POST /apps/calculatefiatandfluxprice), converted to FLUX; the chain's own
+ * rate table is used only as a floor checked before a payment is broadcast.
+ * A v9 app is priced from the prices in force a node serves.
  */
 
 import {
@@ -38,7 +28,7 @@ export interface UsdRates {
   minUSDPrice: number;
 }
 
-/** The USD rates a quote falls back to when no node answers one. */
+/** The USD rates used when the stats service answers none. */
 export const DEFAULT_USD_RATES: UsdRates = {
   cpu: 0.15,
   ram: 0.05,
@@ -131,7 +121,7 @@ export async function fetchUsdRates(statsUrl: string): Promise<UsdRates> {
     const payload = (await response.json()) as { status: string; data: UsdRates };
     if (payload.status === 'success' && payload.data && payload.data.cpu) return payload.data;
   } catch {
-    // fall through to the bundled table
+    // the defaults below
   }
   return DEFAULT_USD_RATES;
 }
@@ -155,7 +145,7 @@ function round2(value: number): number {
 
 /**
  * What a v1-v8 price is judged against: the chain's rate cards and the
- * height they are read at (`/apps/deploymentinformation`, `/daemon/getblockcount`).
+ * height they are read at (`/apps/deploymentinformation`, `/daemon/getinfo`).
  */
 export interface PricingContext {
   chain: Chain;

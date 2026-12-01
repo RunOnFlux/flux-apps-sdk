@@ -2,7 +2,7 @@
 
 The client for the Flux decentralized cloud: plan a deployment, sign it, pay for it and follow it until its instances run, through the FluxOS API and a Flux Insight explorer.
 
-Every rule a specification is held to comes from [`@runonflux/flux-spec`](https://github.com/RunOnFlux/flux-spec): validation, the canonical form an owner signs, pricing, and the layout of the payment. This package moves documents and payments; it judges nothing itself.
+Every rule a specification is held to comes from [`@runonflux/flux-spec`](https://github.com/RunOnFlux/flux-spec): validation, the canonical form an owner signs, pricing, and the layout of the payment. This package moves documents and payments, and refuses a node whose answers disagree with flux-spec.
 
 ## Deploying
 
@@ -19,8 +19,8 @@ import {
 
 const settings = { chain: Chain.named('main'), ...MAINNET_ENDPOINTS };
 const signers = {
-  owner: ownerSignerFromWif(process.env.FLUX_ID_PRIVATE_KEY),
-  payer: paymentSignerFromWif(process.env.FLUX_PAYMENT_PRIVATE_KEY),
+  owner: ownerSignerFromWif(process.env.FLUX_ID_PRIVATE_KEY!),
+  payer: paymentSignerFromWif(process.env.FLUX_PAYMENT_PRIVATE_KEY!),
 };
 
 const prepared = await plan(settings, signers, spec); // nothing signed or spent

@@ -11,17 +11,17 @@
  * If the payment never lands the message just expires and nothing is spent.
  *
  * What is paid depends on the spec's pricing model. Under CHAIN_FLOOR (v1-v8)
- * it is the Flux Cloud USD quote converted to FLUX; consensus would accept far
- * less, and that minimum is checked only as a guard, since underpaying it
- * burns the FLUX with no refund. Under UNIFIED (v9) the price is fixed by the
+ * it is the Flux Cloud USD quote converted to FLUX, checked against the chain's
+ * floor before paying, since a payment below it buys nothing. Under UNIFIED
+ * (v9) the price is fixed by the
  * message's signed time: the node quotes it for that time and exactly that is
  * paid, mined before the quote's `payBy`.
  *
  * `check` stamps nothing and holds no message: it checks the spec, has a node
  * verify it and prices a message signed at that moment. `plan` is a check
- * with the payer's balance beside it. `execute` stamps the
- * message's time, builds and seals it, prices it at that time, and signs,
- * submits and pays it, so a plan can be kept for any time before it is run.
+ * with the payer's balance beside it. `execute` stamps the message's time,
+ * builds and seals it, prices it at that time, and signs, submits and pays it,
+ * so a plan can be kept for any time before it is run.
  */
 
 import {
@@ -203,12 +203,9 @@ export function pickInstance(
 }
 
 /**
- * Where to send a registration. The load balancer at `apiUrl` comes first:
- * sessions are self-signed and valid on every node, so no affinity is needed
- * and it is the most reliable front door. If it refuses, a few healthy nodes
- * from the deterministic list are probed and tried in turn. Enterprise specs
- * skip the balancer, since only ArcaneOS nodes can decrypt them. A pinned
- * `nodeUrl` is used alone.
+ * Where to send a registration: the load balancer at `apiUrl`, then healthy
+ * nodes probed from the deterministic list. A private spec skips the balancer,
+ * since only ArcaneOS nodes can open one. A pinned `nodeUrl` is used alone.
  */
 export async function selectNodes(
   settings: FluxAppsSettings,
@@ -528,8 +525,6 @@ export async function check(
   }
   const extend = action === 'register' || options.extend === true;
 
-  // Try the balancer, then probed nodes; a validation error is final, a
-  // node-side failure moves on to the next candidate.
   const plannedAt = Date.now();
   let node: FluxClient | undefined;
   let message: AppMessage | undefined;
@@ -539,7 +534,7 @@ export async function check(
     if (node) break;
     const attempts = await source();
     if (spec.isEncrypted && spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY && !sealKey) {
-      // A pinned node is trusted alone, as it is for everything else.
+      // A pinned node is trusted alone.
       sealKey = await agreedAppPublicKey(attempts, spec.owner, spec.name, {
         minimum: settings.nodeUrl ? 1 : 2,
       });

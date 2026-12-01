@@ -48,8 +48,7 @@ test("a v1-v8 spec's months are the term it buys", () => {
   assert.equal(monthsOf(app(1, 1000, 10), context), 1);
 });
 
-// What a node serves at GET /v2/apps/prices: the launch prices, a FLUX/USD rate
-// of $0.0653 and the launch modifiers.
+// Prices as a node serves them at GET /v2/apps/prices, with a FLUX/USD rate of $0.0653.
 const IN_FORCE: PricesInForce = {
   pricedAt: { time: 1_800_000_000, height: 2_000_000 },
   prices: {

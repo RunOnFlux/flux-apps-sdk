@@ -7,7 +7,7 @@
 import type { Chain } from '@runonflux/flux-spec';
 
 export interface FluxAppsSettings {
-  /** The chain whose rules specs are judged and priced by (fluxd's name: main, testnet, labnet). */
+  /** The chain whose rules specs are judged and priced by (main or testnet). */
   chain: Chain;
   /** Load-balanced FluxOS API, fine for reads and price quotes. */
   apiUrl: string;

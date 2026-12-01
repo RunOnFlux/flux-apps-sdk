@@ -303,6 +303,8 @@ function settingsFor(base: string, chain = MAINNET): FluxAppsSettings {
 
 const OWNER = generateIdentity();
 const PAYER = generateIdentity();
+/** A transparent address that is not the network's payment address. */
+const OTHER_ADDRESS = generateIdentity().fluxAddress;
 const signers: Signers = {
   owner: ownerSignerFromWif(OWNER.wif),
   payer: paymentSignerFromWif(PAYER.wif),
@@ -348,17 +350,13 @@ test('a private deployment submits the spec sealed to the node key, never its co
 });
 
 test('a node that names another payment address is refused before anything is paid', async () => {
-  const node = await fakeNode(
-    null,
-    undefined,
-    [],
-    undefined,
-    't1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R',
-  );
+  const node = await fakeNode(null, undefined, [], undefined, OTHER_ADDRESS);
   try {
     await assert.rejects(
       plan(settingsFor(node.base), signers, app()),
-      /payment to t1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R, but app payments at height 2900000 go to t3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX/,
+      new RegExp(
+        `payment to ${OTHER_ADDRESS}, but app payments at height 2900000 go to t3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX`,
+      ),
     );
   } finally {
     await node.close();

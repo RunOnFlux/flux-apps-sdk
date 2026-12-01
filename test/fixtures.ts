@@ -1,9 +1,10 @@
 import { Chain, OpenedSpec, ValidationPurpose } from '@runonflux/flux-spec';
 import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
 import type { SpecDocument } from '../src/document.js';
+import { generateIdentity } from '../src/signer.js';
 
 export const MAINNET = Chain.named('main');
-export const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
+export const OWNER = generateIdentity().zelid;
 /** Blocks in one network month at 30-second blocks. */
 export const MONTH_BLOCKS = 88000;
 
