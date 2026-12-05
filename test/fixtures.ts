@@ -1,4 +1,5 @@
-import { Chain, OpenedSpec, ValidationPurpose } from '@runonflux/flux-spec';
+import { Chain, ValidationPurpose } from '@runonflux/flux-spec';
+import { FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
 import type { SpecDocument } from '../src/document.js';
 import { generateIdentity } from '../src/signer.js';
@@ -60,7 +61,7 @@ export async function sealedV8(
   doc: SpecDocument,
   pem: string,
 ): Promise<SpecDocument & { compose: unknown[]; contacts: unknown[]; enterprise: string }> {
-  const opened = OpenedSpec.fromSubmission(doc, {
+  const opened = FluxAppSpecV8.fromPrivateSubmission(doc, {
     purpose: ValidationPurpose.REGISTRATION,
     chain: MAINNET,
   });

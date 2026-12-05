@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FluxAppSpecBase, ValidationPurpose } from '@runonflux/flux-spec';
+import { FluxAppSpecV9, ValidationPurpose } from '@runonflux/flux-spec';
 import { PricingEngine } from '@runonflux/flux-spec-policy';
 import { FluxClient } from '../src/fluxapi.js';
 import {
@@ -81,7 +81,7 @@ const IN_FORCE: PricesInForce = {
 };
 
 const v9App = (instances: number, ttl: number) =>
-  FluxAppSpecBase.getVersionClass(9)!.fromSubmission(
+  FluxAppSpecV9.fromSubmission(
     {
       version: 9,
       name: 'pricedapp',

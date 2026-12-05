@@ -11,7 +11,6 @@ import {
   randomBytes,
 } from 'node:crypto';
 import {
-  FluxAppSpecBase,
   SPEC_VIEW_INFO,
   VIEWER_KEY_MAX_AGE_MS,
   ValidationPurpose,
@@ -19,7 +18,7 @@ import {
   buildSpecViewAad,
   canonicalJson,
 } from '@runonflux/flux-spec';
-import { RegisteredSpec, SealedSpecV9, verifyBtcMessage } from '@runonflux/flux-spec-backend';
+import { RegisteredSpec, SealedSpecV9, verifyBtcMessage, versionClassFor } from '@runonflux/flux-spec-backend';
 import { sealView } from '@runonflux/flux-spec-crypto';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
@@ -38,7 +37,7 @@ const NOT_OPENED = /does not open under this key, info and aad/;
 
 const canonical = (spec: { toCanonical(): unknown }) => canonicalJson(spec.toCanonical());
 const cleartextOf = (doc: SpecDocument) =>
-  FluxAppSpecBase.getVersionClass(doc.version)!.fromSubmission(doc, {
+  versionClassFor(doc.version)!.fromSubmission(doc, {
     purpose: ValidationPurpose.REGISTRATION,
     chain: MAINNET,
   });

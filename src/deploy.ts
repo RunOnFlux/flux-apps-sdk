@@ -26,8 +26,6 @@
 
 import {
   DEFAULT_LIFETIME_SECONDS,
-  FluxAppSpecBase,
-  OpenedSpec,
   PricingModel,
   TRANSPORT_ATTESTATION_MAX_AGE_MS,
   TRANSPORT_PURPOSE,
@@ -46,6 +44,7 @@ import {
   computeMessageHash,
   computeMessageHashV2,
   deserializeSpec,
+  versionClassFor,
   type StoredSpec,
 } from '@runonflux/flux-spec-backend';
 import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
@@ -97,7 +96,7 @@ export function explorer(settings: FluxAppsSettings): Explorer {
 
 /** The spec class for a document's own version. */
 function versionClass(version: number): AppSpecClass {
-  const VersionClass = FluxAppSpecBase.getVersionClass(version);
+  const VersionClass = versionClassFor(version);
   if (!VersionClass) throw new Error(`flux-spec has no class for spec version ${version}`);
   return VersionClass;
 }
@@ -510,9 +509,10 @@ export async function check(
     timeoutMs: 20000,
   });
   const context = { purpose: ValidationPurpose.REGISTRATION, chain: settings.chain, height };
+  const VersionClass = versionClass(document.version);
   const spec = isPrivate
-    ? OpenedSpec.fromSubmission(document, context)
-    : versionClass(document.version).fromSubmission(document, context);
+    ? VersionClass.fromPrivateSubmission(document, context)
+    : VersionClass.fromSubmission(document, context);
 
   const [previous, nodeSources] = await Promise.all([
     publishedSpec(lb, document.name),
