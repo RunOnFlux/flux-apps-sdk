@@ -45,9 +45,8 @@ import {
   computeMessageHashV2,
   deserializeSpec,
   versionClassFor,
-  type StoredSpec,
 } from '@runonflux/flux-spec-backend';
-import { EnterpriseSealProvider, HpkeTransportProvider } from '@runonflux/flux-spec-crypto';
+import { HpkeTransportProvider, RsaWrapProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxAppsSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
 import type { PublishedSpec, SpecDocument } from './document.js';
@@ -238,37 +237,33 @@ function isNodeSideFailure(error: unknown): boolean {
 /** How an owner reads a sealed spec back from a node, for each way flux-spec says one is viewed. */
 const VIEWERS: Record<
   string,
-  (node: FluxClient, owner: OwnerSigner, published: PublishedSpec) => Promise<object>
+  (node: FluxClient, owner: OwnerSigner, published: PublishedSpec, chain: Chain) => Promise<AppSpec>
 > = {
-  [VIEW_MECHANISM.ENTERPRISE_KEY]: async (node, owner, published) => {
-    const session = await currentSession(owner);
-    const { compose, contacts } = await fetchPrivateSpec(
-      node,
-      session,
-      published.owner,
-      published.name,
-    );
-    return { ...published, compose, contacts, enterprise: '' };
+  [VIEW_MECHANISM.RSA_WRAP]: async (node, owner, published, chain) =>
+    fetchPrivateSpec(node, await currentSession(owner), published, chain),
+  [VIEW_MECHANISM.HPKE_VIEW]: async (node, owner, published, chain) => {
+    const view = await fetchSpecView(node, await currentSession(owner), owner, published.name);
+    const spec = deserializeSpec(view, { chain });
+    if (spec.sealed) throw new Error(`The node answered ${published.name} still sealed, not as a view.`);
+    return spec;
   },
-  [VIEW_MECHANISM.HPKE_VIEW]: async (node, owner, published) =>
-    fetchSpecView(node, await currentSession(owner), owner, published.name),
 };
 
 /**
- * A published specification in the clear, as its owner reads it. A cleartext
- * one is read as published. A sealed one is opened by an ArcaneOS node and
- * handed back over the channel its sealed form names (`viewMechanism`); only
- * the app's owner can ask.
+ * A published specification as its owner reads it. A cleartext one is read as
+ * published. A sealed one is opened by an ArcaneOS node and handed back over
+ * the channel its sealed form names (`viewMechanism`); only the app's owner can
+ * ask. A private v8 app comes back as its OpenedSpec, still private.
  */
 export async function openPublishedSpec(
   settings: FluxAppsSettings,
   owner: OwnerSigner,
   published: PublishedSpec,
   log: (m: string) => void = () => {},
-): Promise<StoredSpec> {
-  const registered = RegisteredSpec.deserialize(published, { chain: settings.chain });
-  if (!registered.isEncrypted) return registered.spec;
-  const mechanism = registered.spec.viewMechanism;
+): Promise<AppSpec> {
+  const { spec } = RegisteredSpec.deserialize(published, { chain: settings.chain });
+  if (!spec.sealed) return spec;
+  const mechanism = spec.viewMechanism;
   const view = mechanism == null ? undefined : VIEWERS[mechanism];
   if (!view) {
     throw new Error(
@@ -295,7 +290,7 @@ export async function openPublishedSpec(
   let lastError: unknown;
   for (const node of nodes) {
     try {
-      return deserializeSpec(await view(node, owner, published), { chain: settings.chain });
+      return await view(node, owner, published, settings.chain);
     } catch (error) {
       lastError = error;
       if (!isNodeSideFailure(error)) throw error;
@@ -361,9 +356,9 @@ async function sealOn(
   sealKey: string | undefined,
 ): Promise<Parameters<typeof appEventFor>[0]['seal']> {
   if (!spec.isEncrypted) return undefined;
-  if (spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY) {
+  if (spec.viewMechanism === VIEW_MECHANISM.RSA_WRAP) {
     if (sealKey === undefined) throw new Error(`No agreed sealing key for ${spec.name}.`);
-    return { provider: await EnterpriseSealProvider.fromPublicKey(sealKey) };
+    return { provider: await RsaWrapProvider.fromPublicKey(sealKey) };
   }
   if (spec.viewMechanism === VIEW_MECHANISM.HPKE_VIEW) {
     const offered = await node.get<{ publicKey: string; timestamp: number; attestation: string }>(
@@ -534,7 +529,7 @@ export async function check(
   for (const source of nodeSources) {
     if (node) break;
     const attempts = await source();
-    if (spec.isEncrypted && spec.viewMechanism === VIEW_MECHANISM.ENTERPRISE_KEY && !sealKey) {
+    if (spec.isEncrypted && spec.viewMechanism === VIEW_MECHANISM.RSA_WRAP && !sealKey) {
       // A pinned node is trusted alone.
       sealKey = await agreedAppPublicKey(attempts, spec.owner, spec.name, {
         minimum: settings.nodeUrl ? 1 : 2,

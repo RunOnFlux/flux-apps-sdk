@@ -1,6 +1,6 @@
 import { Chain, ValidationPurpose } from '@runonflux/flux-spec';
 import { FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
-import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
+import { RsaWrapProvider } from '@runonflux/flux-spec-crypto';
 import type { SpecDocument } from '../src/document.js';
 import { generateIdentity } from '../src/signer.js';
 
@@ -65,7 +65,7 @@ export async function sealedV8(
     purpose: ValidationPurpose.REGISTRATION,
     chain: MAINNET,
   });
-  const sealed = await opened.seal(await EnterpriseSealProvider.fromPublicKey(pem));
+  const sealed = await opened.seal(await RsaWrapProvider.fromPublicKey(pem));
   return sealed.serialize() as unknown as SpecDocument & {
     compose: unknown[];
     contacts: unknown[];

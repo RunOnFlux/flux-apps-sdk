@@ -41,6 +41,12 @@ const cleartextOf = (doc: SpecDocument) =>
     purpose: ValidationPurpose.REGISTRATION,
     chain: MAINNET,
   });
+/** The spec its owner holds for a private app: its OpenedSpec. */
+const privateOf = (doc: SpecDocument) =>
+  versionClassFor(doc.version)!.fromPrivateSubmission(doc, {
+    purpose: ValidationPurpose.REGISTRATION,
+    chain: MAINNET,
+  });
 
 const v8Doc = () =>
   v8App({
@@ -78,6 +84,17 @@ const v9Doc = (): SpecDocument =>
   }) as SpecDocument;
 
 const encode = (text: string) => new TextEncoder().encode(text);
+
+/** A request's body, as text. */
+const bodyOf = (req: IncomingMessage) =>
+  new Promise<string>((resolve, reject) => {
+    let text = '';
+    req.on('data', (chunk) => {
+      text += String(chunk);
+    });
+    req.on('end', () => resolve(text));
+    req.on('error', reject);
+  });
 interface NodeOptions {
   /** Private reads still to answer with HTTP 503; nodes given the same object share the count. */
   busy?: { reads: number };
@@ -85,6 +102,10 @@ interface NodeOptions {
   tamper?: (reply: { appName: string; timestamp: number; transportEncrypted?: unknown }) => void;
   /** Answers with the view of an app of this name instead of the one asked for. */
   viewOf?: string;
+  /** The owner of each app's latest registration, by app name; the record's owner when absent. */
+  registeredBy?: Record<string, string>;
+  /** Changes the v8 view's answer before it is sent. */
+  tamperV8?: (answer: Record<string, unknown>) => Record<string, unknown>;
 }
 
 /**
@@ -93,28 +114,38 @@ interface NodeOptions {
  * the app owner's; `flux-transport-pubkey` is honoured only with the owner's
  * signature over it and gets the canonical spec HPKE-sealed to it;
  * `enterprise-key` gets a v8 app's components and contacts re-encrypted for
- * the caller's AES key, and is refused for a v9 app.
+ * the caller's AES key, and is refused for a v9 app. As SAS does, it holds one
+ * RSA key pair per app and owner: a stored blob opens under the key of the
+ * owner its spec names, and a view key unwraps under the key of the app's
+ * original owner, the owner of its latest registration.
  */
 async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {}) {
-  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const keys = new Map<string, ReturnType<typeof generateKeyPairSync>>();
+  const keyFor = (name: string, appOwner: string) => {
+    const id = `${name}:${appOwner}`;
+    if (!keys.has(id)) keys.set(id, generateKeyPairSync('rsa', { modulusLength: 2048 }));
+    return keys.get(id)!;
+  };
+  const pemFor = (name: string, appOwner: string) =>
+    keyFor(name, appOwner).publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const originalOwner = (record: PublishedSpec) => options.registeredBy?.[record.name] ?? record.owner;
   const asked: Array<{ name: string; channel: string }> = [];
   const busy = options.busy ?? { reads: 0 };
   let reads = 0;
 
-  const unwrap = (wrapped: Buffer) =>
+  const unwrap = (wrapped: Buffer, name: string, appOwner: string) =>
     Buffer.from(
       privateDecrypt(
-        { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        { key: keyFor(name, appOwner).privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
         wrapped,
       ).toString('utf8'),
       'base64',
     );
-  const openEnterprise = (blob: string) => {
+  const openEnterprise = (blob: string, record: PublishedSpec) => {
     const raw = Buffer.from(blob, 'base64');
     const decipher = createDecipheriv(
       'aes-256-gcm',
-      unwrap(raw.subarray(0, 256)),
+      unwrap(raw.subarray(0, 256), record.name, record.owner),
       raw.subarray(256, 268),
     );
     decipher.setAuthTag(raw.subarray(raw.length - 16));
@@ -173,9 +204,20 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
         'A version 9 application must be viewed via the flux-transport-pubkey channel.',
       );
     }
-    const aesKey = unwrap(Buffer.from(String(req.headers['enterprise-key']), 'base64'));
+    const aesKey = unwrap(
+      Buffer.from(String(req.headers['enterprise-key']), 'base64'),
+      record.name,
+      originalOwner(record),
+    );
     const { enterprise } = record as unknown as { enterprise: string };
-    return { ...record, enterprise: forSession(aesKey, openEnterprise(enterprise)) };
+    const stored = JSON.parse(openEnterprise(enterprise, record)) as { compose: unknown; contacts: unknown };
+    const answer = {
+      ...record,
+      enterprise: forSession(aesKey, JSON.stringify({ contacts: stored.contacts, compose: stored.compose })),
+      compose: [],
+      contacts: [],
+    };
+    return options.tamperV8 ? options.tamperV8(answer) : answer;
   }
 
   const server: Server = createServer((req, res) => {
@@ -188,7 +230,12 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
       if (url === '/flux/connectedpeersinfo') return reply(new Array(8).fill({}));
       if (url === '/flux/incomingconnectionsinfo') return reply(new Array(4).fill({}));
       if (url === '/flux/info') return reply({ flux: { arcaneVersion: '1.0.0' } });
-      if (url === '/apps/getpublickey') return reply(pem);
+      if (url === '/apps/getpublickey') {
+        const asked = JSON.parse(await bodyOf(req)) as { name: string; owner: string };
+        return reply(pemFor(asked.name, asked.owner));
+      }
+      const registeredApp = published.find((p) => url === `/apps/apporiginalowner/${p.name}`);
+      if (registeredApp) return reply(originalOwner(registeredApp));
       const record = published.find((p) => url === `/apps/appspecifications/${p.name}/true`);
       if (!record) return reply({ message: 'not found' }, 'error');
       reads += 1;
@@ -215,7 +262,7 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
   const { port } = server.address() as AddressInfo;
   return {
     port,
-    pem,
+    pemFor,
     base: `http://127.0.0.1:${port}`,
     asked,
     /** Every private read it received, refused or not. */
@@ -258,8 +305,10 @@ function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }):
   };
 }
 
-async function publishedV8(pem: string): Promise<PublishedSpec> {
-  const sealed = await sealedV8(v8Doc(), pem);
+/** A private v8 app as its owner seals it: to the node's key for the owner its spec names. */
+async function publishedV8(node: { pemFor(name: string, appOwner: string): string }): Promise<PublishedSpec> {
+  const doc = v8Doc();
+  const sealed = await sealedV8(doc, node.pemFor(doc.name, doc.owner));
   return { ...sealed, hash: 'a'.repeat(64), height: HEIGHT };
 }
 
@@ -273,22 +322,64 @@ async function publishedV9(): Promise<PublishedSpec> {
   } as PublishedSpec;
 }
 
-/** One node pinned, serving `records` built from its own RSA key. */
-async function pinned(build: (pem: string) => Promise<PublishedSpec[]>, options: NodeOptions = {}) {
+/** One node pinned, serving `records` built from its own RSA keys. */
+async function pinned(
+  build: (node: Awaited<ReturnType<typeof arcaneNode>>) => Promise<PublishedSpec[]>,
+  options: NodeOptions = {},
+) {
   const records: PublishedSpec[] = [];
   const node = await arcaneNode(records, options);
-  records.push(...(await build(node.pem)));
+  records.push(...(await build(node)));
   return { node, records, settings: settingsFor({ apiUrl: node.base, nodeUrl: node.base }) };
 }
 
-test('a private v8 app opens to the cleartext its owner sealed, over the enterprise-key channel', async () => {
-  const { node, records, settings } = await pinned(async (pem) => [await publishedV8(pem)]);
+test('a private v8 app opens to the spec its owner sealed, over the RSA wrap channel', async () => {
+  const { node, records, settings } = await pinned(async (arcane) => [await publishedV8(arcane)]);
   try {
     const opened = await openPublishedSpec(settings, owner, records[0]!);
-    assert.equal(canonical(opened), canonical(cleartextOf(v8Doc())));
+    assert.equal(canonical(opened), canonical(privateOf(v8Doc())));
     assert.deepEqual(node.asked, [{ name: 'vault', channel: 'enterprise-key' }]);
   } finally {
     await node.close();
+  }
+});
+
+test('a private v8 app opens still private: its OpenedSpec, not a cleartext spec', async () => {
+  const { node, records, settings } = await pinned(async (arcane) => [await publishedV8(arcane)]);
+  try {
+    const opened = await openPublishedSpec(settings, owner, records[0]!);
+    assert.equal(opened.isEncrypted, true);
+    assert.equal(opened.sealed, false);
+  } finally {
+    await node.close();
+  }
+});
+
+test("a private v8 app its owner received from another opens: the view key is wrapped to its original owner's key", async () => {
+  const original = generateIdentity();
+  const { node, records, settings } = await pinned(async (arcane) => [await publishedV8(arcane)], {
+    registeredBy: { vault: original.zelid },
+  });
+  try {
+    const opened = await openPublishedSpec(settings, owner, records[0]!);
+    assert.equal(canonical(opened), canonical(privateOf(v8Doc())));
+  } finally {
+    await node.close();
+  }
+});
+
+test("a v8 view naming another version of the app, or answered in the clear, is not believed", async () => {
+  const another = await pinned(async (arcane) => [await publishedV8(arcane)], {
+    tamperV8: (answer) => ({ ...answer, hash: 'f'.repeat(64) }),
+  });
+  const clear = await pinned(async (arcane) => [await publishedV8(arcane)], {
+    tamperV8: () => ({ ...v8Doc(), hash: 'a'.repeat(64), height: HEIGHT }),
+  });
+  try {
+    await assert.rejects(openPublishedSpec(another.settings, owner, another.records[0]!), /not vault at a{64}/);
+    await assert.rejects(openPublishedSpec(clear.settings, owner, clear.records[0]!), /in the clear/);
+  } finally {
+    await Promise.all([another.node.close(), clear.node.close()]);
   }
 });
 
@@ -389,11 +480,11 @@ test("the owner's session goes only to nodes running the app", async () => {
   const records: PublishedSpec[] = [];
   const running = await arcaneNode(records);
   const idle = await arcaneNode(records);
-  records.push(await publishedV8(running.pem));
+  records.push(await publishedV8(running));
   const lb = await balancer([idle.port, running.port], [running.port]);
   try {
     const opened = await openPublishedSpec(settingsFor({ apiUrl: lb.base }), owner, records[0]!);
-    assert.equal(canonical(opened), canonical(cleartextOf(v8Doc())));
+    assert.equal(canonical(opened), canonical(privateOf(v8Doc())));
     assert.equal(running.reads(), 1);
     assert.equal(idle.reads(), 0, 'a node not running the app was sent the session');
   } finally {
