@@ -1,0 +1,78 @@
+name: Publish
+
+# Every push to main runs CI and stages the version that commit set, when npm does not
+# have it yet: a release is a commit on main that changes the version. A manual run
+# packs and validates the package without publishing.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Nothing publishes on a commit that has not passed CI.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: npm
+
+    env:
+      STAGE: ${{ github.event_name == 'push' && 'yes' || '' }}
+
+    permissions:
+      contents: read
+      # Trusted publishing: npm authenticates this workflow over OIDC, with no token.
+      id-token: write
+
+    steps:
+      # The commit before this one, to tell whether this commit set the version.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - run: yarn install --frozen-lockfile --non-interactive
+
+      # `npm stage` needs npm 11.15.0 or later.
+      - run: npm install -g npm@^11.15.0
+
+      # The package is staged from the commit that set its version, and from no later one:
+      # a later commit may change its code without changing its version. A version npm has,
+      # or already holds staged for approval, is left as it is, so a failed run can be re-run.
+      #
+      # The trusted publisher allows staging only: a maintainer approves each version on
+      # npmjs.com with 2FA before it is public. Provenance, attached by trusted publishing
+      # from this public repository, names the commit the version was built from.
+      - name: Stage
+        run: |
+          set -euo pipefail
+          if [ -z "$STAGE" ]; then
+            npm publish --dry-run --access public
+            exit 0
+          fi
+          version=$(node -p "require('./package.json').version")
+          tag="$(node -p "require('./package.json').name")@$version"
+          before=$(git show HEAD^1:package.json 2>/dev/null | node -e "let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => { try { console.log(JSON.parse(s).version); } catch { console.log(''); } })")
+          if [ "$before" = "$version" ]; then
+            echo "$tag was not set by this commit"
+            exit 0
+          fi
+          if [ "$(npm view "$tag" version 2>/dev/null || true)" = "$version" ]; then
+            echo "$tag is on npm"
+            exit 0
+          fi
+          if out=$(npm stage publish --access public 2>&1); then
+            echo "$out"
+          elif grep -q 'previously staged version' <<<"$out"; then
+            echo "$out"
+            echo "$tag is already staged, waiting for approval"
+          else
+            echo "$out"
+            exit 1
+          fi

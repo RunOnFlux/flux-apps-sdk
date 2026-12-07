@@ -1,0 +1,9 @@
+# The workflows pin each action to a commit; this proposes the next release as a pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci

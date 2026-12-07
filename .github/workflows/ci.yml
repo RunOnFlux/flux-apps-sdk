@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  # A push to main is tested by the publish workflow, which reuses this one, so nothing
+  # publishes on a matrix that never ran.
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # engines.node is >=24: the floor is tested so code that needs a newer built-in
+      # fails here, not at a consumer on Node 24.
+      matrix:
+        node: ['24', '26']
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: yarn
+
+      # Fails if package.json and the lock disagree.
+      - run: yarn install --frozen-lockfile --non-interactive
+
+      # The source and the tests.
+      - run: yarn type-check
+      - run: yarn lint
+      - run: yarn format:check
+      - run: yarn build
+      - run: yarn test
+
+  # The tests import from source, so they cannot see a published package that fails
+  # to install or import.
+  consume:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: yarn
+
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: yarn build
+
+      - name: The packed package installs into a clean project and imports
+        run: |
+          set -euo pipefail
+          tarball="$PWD/$(npm pack --silent)"
+          consumer="$(mktemp -d)"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "$tarball"
+          node --input-type=module -e "
+            const sdk = await import('@runonflux/flux-apps-sdk');
+            for (const name of ['plan', 'execute', 'check', 'waitForApp', 'openPublishedSpec']) {
+              if (typeof sdk[name] !== 'function') throw new Error(name + ' is not exported');
+            }
+            console.log('the packed package imports');
+          "
