@@ -35,9 +35,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
 
       - run: yarn install --frozen-lockfile --non-interactive
+      - run: yarn build
+
+      # The registry is configured after yarn has run: the .npmrc this writes names
+      # ${NODE_AUTH_TOKEN}, which trusted publishing does not set and yarn refuses to read
+      # unset.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
 
       # `npm stage` needs npm 11.15.0 or later.
       - run: npm install -g npm@^11.15.0
@@ -46,6 +54,9 @@ jobs:
       # a later commit may change its code without changing its version. A version npm has,
       # or already holds staged for approval, is left as it is, so a failed run can be re-run.
       #
+      # prepublishOnly is not run here: it calls yarn, and the CI job above has run the
+      # same checks on this commit.
+      #
       # The trusted publisher allows staging only: a maintainer approves each version on
       # npmjs.com with 2FA before it is public. Provenance, attached by trusted publishing
       # from this public repository, names the commit the version was built from.
@@ -53,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$STAGE" ]; then
-            npm publish --dry-run --access public
+            npm publish --dry-run --ignore-scripts --access public
             exit 0
           fi
           version=$(node -p "require('./package.json').version")
@@ -67,7 +78,7 @@ jobs:
             echo "$tag is on npm"
             exit 0
           fi
-          if out=$(npm stage publish --access public 2>&1); then
+          if out=$(npm stage publish --ignore-scripts --access public 2>&1); then
             echo "$out"
           elif grep -q 'previously staged version' <<<"$out"; then
             echo "$out"
