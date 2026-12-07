@@ -13,6 +13,7 @@ import {
 import {
   SPEC_VIEW_INFO,
   VIEWER_KEY_MAX_AGE_MS,
+  FluxAppSpecV9,
   ValidationPurpose,
   authorizeViewerKey,
   buildSpecViewAad,
@@ -173,7 +174,7 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
           owner: record.owner,
           publicKey: new Uint8Array(Buffer.from(String(transportKey), 'base64')),
           timestamp: Number(req.headers['flux-transport-pubkey-timestamp']),
-          signature: req.headers['flux-transport-pubkey-signature'],
+          signature: String(req.headers['flux-transport-pubkey-signature']),
           maxAgeMs: VIEWER_KEY_MAX_AGE_MS,
         },
         verifyBtcMessage,
@@ -314,7 +315,10 @@ async function publishedV8(node: { pemFor(name: string, appOwner: string): strin
 }
 
 async function publishedV9(): Promise<PublishedSpec> {
-  const sealed = await SealedSpecV9.fromSpec(cleartextOf(v9Doc()), v9Storage);
+  const sealed = await SealedSpecV9.fromSpec(
+    FluxAppSpecV9.fromSubmission(v9Doc(), { purpose: ValidationPurpose.REGISTRATION, chain: MAINNET }),
+    v9Storage,
+  );
   return {
     ...(sealed.serialize() as SpecDocument),
     hash: 'b'.repeat(64),

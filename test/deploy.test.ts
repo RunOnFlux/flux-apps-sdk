@@ -341,7 +341,9 @@ test('a private deployment submits the spec sealed to the node key, never its co
     assert.deepEqual(prepared.cleartext.compose, cleartext.compose);
 
     await execute(settingsFor(node.base), signers, prepared);
-    const [{ body }] = node.registered as [{ body: Message }];
+    const [entry] = node.registered;
+    assert.ok(entry);
+    const { body } = entry;
     const sent = body.appSpecification as unknown as AppSpec;
     assert.deepEqual(sent.compose, []);
     assert.equal(JSON.stringify(body).includes('s3cr3t'), false);
@@ -641,7 +643,9 @@ test("a private v9 spec reaches the node only sealed to its attested key, opens 
     const prepared = await plan(settings, signers, secret as unknown as AppSpec, { private: true });
     await execute(settings, signers, prepared);
 
-    const [{ url, body }] = node.registered as [{ url: string; body: Message }];
+    const [entry] = node.registered;
+    assert.ok(entry);
+    const { url, body } = entry;
     assert.equal(url, '/v2/apps/submissions');
     assert.deepEqual(Object.keys(body.appSpecification), ['name', 'owner', 'transportEncrypted']);
     assert.ok(node.sent.length > 0);

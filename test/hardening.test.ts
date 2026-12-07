@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { appEventFor } from '@runonflux/flux-spec';
-import { deserializeSpec } from '@runonflux/flux-spec-backend';
+import { FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
 import { messageHashOf, pickInstance } from '../src/deploy.js';
 import { agreedAppPublicKey } from '../src/enterprise.js';
 import { instanceEndpoint } from '../src/fluxapi.js';
 import { generateIdentity } from '../src/signer.js';
 import { MAINNET } from './fixtures.js';
 
-/** A real app update message at height 3096903, as the network stores it, with the hash the network gave it. */
+/** A real v8 app update message at height 3096903, as the network stores it, with the hash the network gave it. */
 const onChain = JSON.parse(
   readFileSync(new URL('./cloudmcp-update.json', import.meta.url), 'utf8'),
 ) as {
-  type: string;
+  type: 'fluxappupdate';
   appSpecifications: Record<string, unknown>;
   timestamp: number;
   signature: string;
@@ -58,13 +58,13 @@ test("pickInstance only targets one of the app's own instances", () => {
 test('messageHashOf reproduces the hash the network gave a real app message', async () => {
   const message = await appEventFor({
     type: onChain.type,
-    spec: deserializeSpec(onChain.appSpecifications, { chain: MAINNET }),
+    spec: FluxAppSpecV8.deserialize(onChain.appSpecifications, { chain: MAINNET }),
     timestamp: onChain.timestamp,
   });
   assert.equal(messageHashOf(message, onChain.signature), onChain.hash);
   const later = await appEventFor({
     type: onChain.type,
-    spec: deserializeSpec(onChain.appSpecifications, { chain: MAINNET }),
+    spec: FluxAppSpecV8.deserialize(onChain.appSpecifications, { chain: MAINNET }),
     timestamp: onChain.timestamp + 1,
   });
   assert.notEqual(messageHashOf(later, onChain.signature), onChain.hash);
