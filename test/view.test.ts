@@ -22,7 +22,8 @@ import { RegisteredSpec, SealedSpecV9, verifyBtcMessage, versionClassFor } from 
 import { sealView } from '@runonflux/flux-spec-crypto';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
-import type { PublishedSpec, SpecDocument } from '../src/document.js';
+import type { SpecDocument } from '@runonflux/flux-spec';
+import type { PublishedSpec } from '../src/document.js';
 import type { FluxAppsSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, type OwnerSigner } from '../src/signer.js';
 import { MAINNET, sealedV8, v8App } from './fixtures.js';

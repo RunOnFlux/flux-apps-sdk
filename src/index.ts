@@ -10,7 +10,7 @@ export {
 } from './signer.js';
 export type { Session } from './session.js';
 export { createSession, currentSession } from './session.js';
-export type { SpecDocument, PublishedSpec } from './document.js';
+export type { PublishedSpec } from './document.js';
 export * from './fluxapi.js';
 export * from './chain.js';
 export * from './enterprise.js';

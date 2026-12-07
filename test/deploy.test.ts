@@ -19,7 +19,8 @@ import {
 } from '@runonflux/flux-spec-backend';
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { check, execute, plan, type Signers } from '../src/deploy.js';
-import type { PublishedSpec, SpecDocument } from '../src/document.js';
+import type { SpecDocument } from '@runonflux/flux-spec';
+import type { PublishedSpec } from '../src/document.js';
 import type { FluxAppsSettings } from '../src/settings.js';
 import { generateIdentity, ownerSignerFromWif, paymentSignerFromWif } from '../src/signer.js';
 import { MAINNET, v8App } from './fixtures.js';

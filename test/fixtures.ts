@@ -1,7 +1,7 @@
 import { Chain, ValidationPurpose } from '@runonflux/flux-spec';
 import { FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
 import { RsaWrapProvider } from '@runonflux/flux-spec-crypto';
-import type { SpecDocument } from '../src/document.js';
+import type { SpecDocument } from '@runonflux/flux-spec';
 import { generateIdentity } from '../src/signer.js';
 
 export const MAINNET = Chain.named('main');

@@ -50,7 +50,8 @@ import {
 import { HpkeTransportProvider, RsaWrapProvider } from '@runonflux/flux-spec-crypto';
 import type { FluxAppsSettings } from './settings.js';
 import type { OwnerSigner, PaymentSigner } from './signer.js';
-import type { PublishedSpec, SpecDocument } from './document.js';
+import type { SpecDocument } from '@runonflux/flux-spec';
+import type { PublishedSpec } from './document.js';
 import { Explorer, draftPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
 import { FluxClient, findHealthyNodes, instanceEndpoint, type HealthyNode } from './fluxapi.js';
 import { currentSession } from './session.js';

@@ -12,7 +12,7 @@ import {
 import { deserializeSpec, type StoredSpec as DomainSpec } from '@runonflux/flux-spec-backend';
 import { LegacyPricingEngine, PricingEngine } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
-import type { SpecDocument } from './document.js';
+import type { SpecDocument } from '@runonflux/flux-spec';
 
 export interface UsdRates {
   cpu: number;
