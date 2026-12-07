@@ -25,6 +25,7 @@
  */
 
 import {
+  AppEvent,
   DEFAULT_LIFETIME_SECONDS,
   PricingModel,
   TRANSPORT_ATTESTATION_MAX_AGE_MS,
@@ -34,7 +35,7 @@ import {
   appEventFor,
   appPaymentAddress,
   verifyTransportPubkeyAttestation,
-  type AppMessage,
+  type AppEventLegacy,
   type AppSpec,
   type AppSpecClass,
   type Chain,
@@ -386,28 +387,20 @@ async function sealOn(
   );
 }
 
+/** An unsigned app message of either envelope version. */
+type AppMessage = AppEvent | AppEventLegacy;
+
 /**
  * The hash a node gives `message` signed with `signature`. The payment carries
  * this hash, so it pays for the message that was signed whatever a node answers.
  */
 export function messageHashOf(message: AppMessage, signature: string): string {
-  const sent = message.submission(signature) as Record<string, unknown>;
-  return typeof sent.contentHash === 'string'
-    ? computeMessageHashV2(
-        sent.type as string,
-        sent.version as number,
-        sent.contentHash,
-        sent.timestamp as number,
-        sent.extend as boolean,
-        signature,
-      )
-    : computeMessageHash(
-        sent.type as string,
-        sent.version as number,
-        sent.appSpecification as object,
-        sent.timestamp as number,
-        signature,
-      );
+  if (message instanceof AppEvent) {
+    const sent = message.submission(signature);
+    return computeMessageHashV2(sent.type, sent.version, sent.contentHash, sent.timestamp, sent.extend, signature);
+  }
+  const sent = message.submission(signature);
+  return computeMessageHash(sent.type, sent.version, sent.appSpecification, sent.timestamp, signature);
 }
 
 /** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */
