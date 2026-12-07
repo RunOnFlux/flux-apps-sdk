@@ -5,7 +5,12 @@
  * A v9 app is priced from the prices in force a node serves.
  */
 
-import { DEFAULT_LIFETIME_SECONDS, type Chain } from '@runonflux/flux-spec';
+import {
+  DEFAULT_LIFETIME_SECONDS,
+  FluxAppSpecV9,
+  SealedSpecV9,
+  type Chain,
+} from '@runonflux/flux-spec';
 import { deserializeSpec, type StoredSpec as DomainSpec } from '@runonflux/flux-spec-backend';
 import { LegacyPricingEngine, PricingEngine } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
@@ -240,9 +245,12 @@ export async function quoteInForce(inForce: PricesInForce, spec: DomainSpec): Pr
  * so its true minimum is lower; using the registration fee errs on the safe side.
  */
 export function consensusMinimumFlux(spec: SpecDocument, context: PricingContext): number {
-  const fee = engine(context, DEFAULT_USD_RATES).registrationFee(
-    priced(spec, context.chain),
-    context.height,
-  );
+  const legacy = priced(spec, context.chain);
+  if (legacy instanceof FluxAppSpecV9 || legacy instanceof SealedSpecV9) {
+    throw new Error(
+      'The v1-v8 consensus floor prices a v1-v8 spec; a v9 spec is priced by the prices in force.',
+    );
+  }
+  const fee = engine(context, DEFAULT_USD_RATES).registrationFee(legacy, context.height);
   return Number(fee) / 1e8;
 }

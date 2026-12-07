@@ -105,6 +105,13 @@ const v9App = (instances: number, ttl: number) =>
     { purpose: ValidationPurpose.REGISTRATION, chain: MAINNET, height: IN_FORCE.pricedAt.height },
   );
 
+test('the v1-v8 consensus floor refuses a v9 spec', () => {
+  assert.throws(
+    () => consensusMinimumFlux(v9App(3, 2640000).serialize(), context),
+    /a v9 spec is priced by the prices in force/,
+  );
+});
+
 test('a v9 registration is priced with the engine the served prices build', async () => {
   // Fifty instances for a year: an instance tier and a duration bucket apply.
   const spec = v9App(50, 31536000);
