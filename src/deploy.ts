@@ -392,6 +392,12 @@ async function sealOn(
 /** An unsigned app message of either envelope version. */
 type AppMessage = AppEvent | AppEventLegacy;
 
+/** The document a node prices for a v1-v8 message: the spec in the form its signature covers. */
+function legacyDocument(message: AppMessage): SpecDocument {
+  if (message instanceof AppEvent) throw new Error('A v1-v8 price is asked of a v1-v8 message.');
+  return message.verifyRequest();
+}
+
 /**
  * The hash a node gives `message` signed with `signature`. The payment carries
  * this hash, so it pays for the message that was signed whatever a node answers.
@@ -576,7 +582,7 @@ export async function check(
   const [quote, deployment] = await Promise.all([
     unified
       ? unifiedPrice(node, message).then((price) => unifiedQuote(price, spec, height))
-      : quoteFromNetwork(lb, message.verifyRequest() as unknown as SpecDocument, {
+      : quoteFromNetwork(lb, legacyDocument(message), {
           chain: settings.chain,
           height,
         }),
@@ -587,7 +593,7 @@ export async function check(
   const warnings: string[] = [];
   let minimum: number | null = null;
   if (!unified) {
-    minimum = consensusMinimumFlux(message.verifyRequest() as unknown as SpecDocument, {
+    minimum = consensusMinimumFlux(legacyDocument(message), {
       chain: settings.chain,
       chainRates: deployment.price,
       height,
@@ -702,7 +708,7 @@ export async function execute(
       lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
       lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
     ]);
-    const minimum = consensusMinimumFlux(message.verifyRequest() as unknown as SpecDocument, {
+    const minimum = consensusMinimumFlux(legacyDocument(message), {
       chain: settings.chain,
       chainRates: freshDeployment.price,
       height: info.blocks + 5,
