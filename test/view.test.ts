@@ -19,7 +19,12 @@ import {
   buildSpecViewAad,
   canonicalJson,
 } from '@runonflux/flux-spec';
-import { RegisteredSpec, SealedSpecV9, verifyBtcMessage, versionClassFor } from '@runonflux/flux-spec-backend';
+import {
+  RegisteredSpec,
+  SealedSpecV9,
+  verifyBtcMessage,
+  versionClassFor,
+} from '@runonflux/flux-spec-backend';
 import { sealView } from '@runonflux/flux-spec-crypto';
 import { InsecureTestCryptoProvider } from '@runonflux/flux-spec-crypto/testing';
 import { openPublishedSpec } from '../src/deploy.js';
@@ -130,7 +135,8 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
   };
   const pemFor = (name: string, appOwner: string) =>
     keyFor(name, appOwner).publicKey.export({ type: 'spki', format: 'pem' }).toString();
-  const originalOwner = (record: PublishedSpec) => options.registeredBy?.[record.name] ?? record.owner;
+  const originalOwner = (record: PublishedSpec) =>
+    options.registeredBy?.[record.name] ?? record.owner;
   const asked: Array<{ name: string; channel: string }> = [];
   const busy = options.busy ?? { reads: 0 };
   let reads = 0;
@@ -138,7 +144,11 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
   const unwrap = (wrapped: Buffer, name: string, appOwner: string) =>
     Buffer.from(
       privateDecrypt(
-        { key: keyFor(name, appOwner).privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        {
+          key: keyFor(name, appOwner).privateKey,
+          padding: constants.RSA_PKCS1_OAEP_PADDING,
+          oaepHash: 'sha256',
+        },
         wrapped,
       ).toString('utf8'),
       'base64',
@@ -212,10 +222,16 @@ async function arcaneNode(published: PublishedSpec[], options: NodeOptions = {})
       originalOwner(record),
     );
     const { enterprise } = record as unknown as { enterprise: string };
-    const stored = JSON.parse(openEnterprise(enterprise, record)) as { compose: unknown; contacts: unknown };
+    const stored = JSON.parse(openEnterprise(enterprise, record)) as {
+      compose: unknown;
+      contacts: unknown;
+    };
     const answer = {
       ...record,
-      enterprise: forSession(aesKey, JSON.stringify({ contacts: stored.contacts, compose: stored.compose })),
+      enterprise: forSession(
+        aesKey,
+        JSON.stringify({ contacts: stored.contacts, compose: stored.compose }),
+      ),
       compose: [],
       contacts: [],
     };
@@ -308,7 +324,9 @@ function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }):
 }
 
 /** A private v8 app as its owner seals it: to the node's key for the owner its spec names. */
-async function publishedV8(node: { pemFor(name: string, appOwner: string): string }): Promise<PublishedSpec> {
+async function publishedV8(node: {
+  pemFor(name: string, appOwner: string): string;
+}): Promise<PublishedSpec> {
   const doc = v8Doc();
   const sealed = await sealedV8(doc, node.pemFor(doc.name, doc.owner));
   return { ...sealed, hash: 'a'.repeat(64), height: HEIGHT };
@@ -316,7 +334,10 @@ async function publishedV8(node: { pemFor(name: string, appOwner: string): strin
 
 async function publishedV9(): Promise<PublishedSpec> {
   const sealed = await SealedSpecV9.fromSpec(
-    FluxAppSpecV9.fromSubmission(v9Doc(), { purpose: ValidationPurpose.REGISTRATION, chain: MAINNET }),
+    FluxAppSpecV9.fromSubmission(v9Doc(), {
+      purpose: ValidationPurpose.REGISTRATION,
+      chain: MAINNET,
+    }),
     v9Storage,
   );
   return {
@@ -373,7 +394,7 @@ test("a private v8 app its owner received from another opens: the view key is wr
   }
 });
 
-test("a v8 view naming another version of the app, or answered in the clear, is not believed", async () => {
+test('a v8 view naming another version of the app, or answered in the clear, is not believed', async () => {
   const another = await pinned(async (arcane) => [await publishedV8(arcane)], {
     tamperV8: (answer) => ({ ...answer, hash: 'f'.repeat(64) }),
   });
@@ -381,8 +402,14 @@ test("a v8 view naming another version of the app, or answered in the clear, is 
     tamperV8: () => ({ ...v8Doc(), hash: 'a'.repeat(64), height: HEIGHT }),
   });
   try {
-    await assert.rejects(openPublishedSpec(another.settings, owner, another.records[0]!), /not vault at a{64}/);
-    await assert.rejects(openPublishedSpec(clear.settings, owner, clear.records[0]!), /in the clear/);
+    await assert.rejects(
+      openPublishedSpec(another.settings, owner, another.records[0]!),
+      /not vault at a{64}/,
+    );
+    await assert.rejects(
+      openPublishedSpec(clear.settings, owner, clear.records[0]!),
+      /in the clear/,
+    );
   } finally {
     await Promise.all([another.node.close(), clear.node.close()]);
   }

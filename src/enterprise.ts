@@ -101,8 +101,12 @@ export async function fetchPrivateSpec(
   chain: Chain,
 ): Promise<OpenedSpec> {
   const { name } = published;
-  const originalOwner = await node.get<string>(`/apps/apporiginalowner/${encodeURIComponent(name)}`);
-  const viewer = await RsaWrapProvider.fromPublicKey(await appPublicKey(node, session, originalOwner, name));
+  const originalOwner = await node.get<string>(
+    `/apps/apporiginalowner/${encodeURIComponent(name)}`,
+  );
+  const viewer = await RsaWrapProvider.fromPublicKey(
+    await appPublicKey(node, session, originalOwner, name),
+  );
   const answer = await node.get<Record<string, unknown>>(
     `/apps/appspecifications/${encodeURIComponent(name)}/true`,
     { session, headers: { 'enterprise-key': await viewer.viewKey() }, timeoutMs: 60000 },

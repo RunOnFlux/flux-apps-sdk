@@ -246,7 +246,8 @@ const VIEWERS: Record<
   [VIEW_MECHANISM.HPKE_VIEW]: async (node, owner, published, chain) => {
     const view = await fetchSpecView(node, await currentSession(owner), owner, published.name);
     const spec = deserializeSpec(view, { chain });
-    if (spec.sealed) throw new Error(`The node answered ${published.name} still sealed, not as a view.`);
+    if (spec.sealed)
+      throw new Error(`The node answered ${published.name} still sealed, not as a view.`);
     return spec;
   },
 };
@@ -398,10 +399,23 @@ type AppMessage = AppEvent | AppEventLegacy;
 export function messageHashOf(message: AppMessage, signature: string): string {
   if (message instanceof AppEvent) {
     const sent = message.submission(signature);
-    return computeMessageHashV2(sent.type, sent.version, sent.contentHash, sent.timestamp, sent.extend, signature);
+    return computeMessageHashV2(
+      sent.type,
+      sent.version,
+      sent.contentHash,
+      sent.timestamp,
+      sent.extend,
+      signature,
+    );
   }
   const sent = message.submission(signature);
-  return computeMessageHash(sent.type, sent.version, sent.appSpecification, sent.timestamp, signature);
+  return computeMessageHash(
+    sent.type,
+    sent.version,
+    sent.appSpecification,
+    sent.timestamp,
+    signature,
+  );
 }
 
 /** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */

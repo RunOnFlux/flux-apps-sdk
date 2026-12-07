@@ -5,10 +5,7 @@
  * A v9 app is priced from the prices in force a node serves.
  */
 
-import {
-  DEFAULT_LIFETIME_SECONDS,
-  type Chain,
-} from '@runonflux/flux-spec';
+import { DEFAULT_LIFETIME_SECONDS, type Chain } from '@runonflux/flux-spec';
 import { deserializeSpec, type StoredSpec as DomainSpec } from '@runonflux/flux-spec-backend';
 import { LegacyPricingEngine, PricingEngine } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
