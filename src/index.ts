@@ -1,5 +1,5 @@
 export type { FluxAppsSettings } from './settings.js';
-export { MAINNET_ENDPOINTS } from './settings.js';
+export { MAINNET_ENDPOINTS, MAINNET_PRICE_SOURCES } from './settings.js';
 export type { OwnerSigner, PaymentSigner, UnsignedPayment, Identity } from './signer.js';
 export {
   ownerSignerFromWif,

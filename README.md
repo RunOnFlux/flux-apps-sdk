@@ -97,7 +97,7 @@ This package holds no private key. A deployment takes two signers:
 
 ## Settings
 
-A front end builds `FluxAppsSettings` from its own inputs: the chain, the FluxOS API, an optional pinned node, the explorers, and the stats and rates services. It reads no environment. `MAINNET_ENDPOINTS` holds mainnet's public endpoints.
+A front end builds `FluxAppsSettings` from its own inputs: the chain, the FluxOS API, an optional pinned node and the explorers. It reads no environment. `MAINNET_ENDPOINTS` holds mainnet's public endpoints; `MAINNET_PRICE_SOURCES` holds the stats and rates services that `fetchUsdRates` and `fetchFluxUsdRate` read, which a deployment does not need.
 
 ## License
 
