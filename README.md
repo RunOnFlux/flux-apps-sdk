@@ -41,7 +41,7 @@ await waitForApp(settings, spec.name, { txid: result.txid });
 ```
 
 - `plan` registers a new app, or updates the one its owner already has. It throws flux-spec's `ValidationError` for a specification the network refuses, and refuses a node whose deployment address is not flux-spec's payment address. Its `quote` is the price of the message; `requiredFlux` adds the payment transaction's own fee allowance.
-- `execute` stamps the message's time, prices it at that time and refuses, before anything is signed, a price above `maxFlux`. Then it signs, submits and pays.
+- `execute` stamps the message's time, prices it at that time and refuses, before anything is signed, a price above `maxFlux`. Then it signs, submits and pays. A version 1 to 8 spec is paid the network's display price; a free update (quoted 0) is submitted and not paid, since the network pays it, and `txid` is null.
 - `waitForApp` follows the message until the network accepts it and its instances run. On a timeout it returns its progress, so a caller can call it again.
 - `{ extend: true }` has an update buy a new term; a registration always does.
 
