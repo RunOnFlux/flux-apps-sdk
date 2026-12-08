@@ -11,8 +11,11 @@
  * If the payment never lands the message just expires and nothing is spent.
  *
  * What is paid depends on the spec's pricing model. Under CHAIN_FLOOR (v1-v8)
- * it is the Flux Cloud USD quote converted to FLUX, checked against the chain's
- * floor before paying, since a payment below it buys nothing. Under UNIFIED
+ * it is the network's display price: the Flux Cloud USD quote converted to
+ * FLUX. A quote of 0 is a free update, which the network pays itself, so the
+ * message is submitted and nothing is paid. A quote below the chain's floor is
+ * refused before anything is signed, since a payment below it buys nothing.
+ * Under UNIFIED
  * (v9) the price is fixed by the
  * message's signed time: the node quotes it for that time and exactly that is
  * paid, mined before the quote's `payBy`.
@@ -319,8 +322,10 @@ export interface Check {
   previous: PublishedSpec | null;
   /** The price of a message signed when the plan was made. */
   quote: Quote;
-  /** CHAIN_FLOOR only: the least consensus accepts, at the plan's height. */
+  /** CHAIN_FLOOR only: the least consensus accepts for a paid message, at the plan's height. */
   consensusMinimumFlux: number | null;
+  /** A free update: the network pays it, and `execute` submits it without paying. */
+  free: boolean;
   deployment: DeploymentInformation;
   height: number;
   /** What the payment needs: the price and the payment transaction's own fee allowance. */
@@ -598,13 +603,14 @@ export async function check(
       chainRates: deployment.price,
       height,
     });
-    if (quote.flux < minimum) {
+    if (quote.flux > 0 && quote.flux < minimum) {
       warnings.push(
-        `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; the payment will be raised to ${minimum} FLUX.`,
+        `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; deploying would be refused.`,
       );
     }
   }
-  const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
+  const free = !unified && quote.flux === 0;
+  const requiredSat = free ? 0 : Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
 
   return {
     action,
@@ -614,6 +620,7 @@ export async function check(
     previous,
     quote,
     consensusMinimumFlux: minimum,
+    free,
     deployment,
     height,
     requiredFlux: toFlux(requiredSat),
@@ -654,7 +661,8 @@ export interface DeployResult {
   name: string;
   messageHash: string;
   messageExpiresAt: string;
-  txid: string;
+  /** The payment; null for a free update, which the network pays. */
+  txid: string | null;
   paidFlux: number;
   /** What a customer paying in dollars is charged; null with no oracle rate. */
   paidUsd: number | null;
@@ -665,9 +673,10 @@ export interface DeployResult {
 
 /**
  * Stamp the message's time, build and seal it, price it at that time, then
- * sign, submit and pay it. Spends FLUX. Refuses, before anything is signed,
- * a price that with the transaction fee allowance comes to more than
- * `maxFlux`, the figure a plan reports as `requiredFlux`.
+ * sign, submit and pay it. Spends FLUX; a free update is submitted and not
+ * paid. Refuses, before anything is signed, a price that with the transaction
+ * fee allowance comes to more than `maxFlux`, the figure a plan reports as
+ * `requiredFlux`, and a v1-v8 price below the chain's floor.
  */
 export async function execute(
   settings: FluxAppsSettings,
@@ -713,11 +722,17 @@ export async function execute(
       chainRates: freshDeployment.price,
       height: info.blocks + 5,
     });
-    amountSat = Math.round(Math.max(prepared.quote.flux, minimum) * SATOSHIS);
+    amountSat = Math.round(prepared.quote.flux * SATOSHIS);
+    if (amountSat > 0 && prepared.quote.flux < minimum) {
+      throw new Error(
+        `The network quoted ${prepared.quote.flux} FLUX, below the ${minimum} FLUX consensus accepts; nothing was signed or paid.`,
+      );
+    }
     paidUsd = prepared.quote.usd;
   }
+  const free = !unified && amountSat === 0;
   const payFlux = toFlux(amountSat);
-  const requiredFlux = toFlux(amountSat + FEE_ALLOWANCE_SAT);
+  const requiredFlux = free ? 0 : toFlux(amountSat + FEE_ALLOWANCE_SAT);
   if (options.maxFlux !== null && options.maxFlux !== undefined && requiredFlux > options.maxFlux) {
     throw new Error(
       `Deploying costs about ${requiredFlux} FLUX with the fee, more than the ${options.maxFlux} FLUX allowed; nothing was signed or paid.`,
@@ -746,6 +761,20 @@ export async function execute(
     );
   }
   log(`message broadcast, hash ${hash}`);
+  if (free) {
+    log('a free update: the network pays it');
+    return {
+      action: prepared.action,
+      name: spec.name,
+      messageHash: hash,
+      messageExpiresAt: new Date(timestamp + TEMP_MESSAGE_TTL_MS).toISOString(),
+      txid: null,
+      paidFlux: 0,
+      paidUsd: prepared.quote.usd,
+      feeFlux: 0,
+      deploymentAddress: appPaymentAddress(settings.chain, prepared.height),
+    };
+  }
 
   if (payBy !== null && Date.now() + PAYMENT_MARGIN_MS > payBy) {
     throw new Error(
@@ -796,7 +825,7 @@ export async function waitForApp(
   settings: FluxAppsSettings,
   name: string,
   options: {
-    txid?: string | undefined;
+    txid?: string | null | undefined;
     previousHash?: string | undefined;
     timeoutMs?: number;
     pollMs?: number;

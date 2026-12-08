@@ -82,6 +82,8 @@ async function fakeNode(
   const listening = { port: 0 };
   /** The hash the node answers a submission with; unset, the message's own, as FluxOS gives it. */
   const answer: { hash?: string } = {};
+  /** The node's v1-v8 price quote. */
+  const price = { usd: 1, flux: 20, fluxDiscount: 5 };
   const hashOf = (message: Message) => {
     const hash =
       message.contentHash === undefined
@@ -254,8 +256,7 @@ async function fakeNode(
         ],
       });
     }
-    if (url === '/apps/calculatefiatandfluxprice')
-      return reply({ usd: 1, flux: 20, fluxDiscount: 5 });
+    if (url === '/apps/calculatefiatandfluxprice') return reply(price);
     if (url.startsWith('/apps/verifyapp')) {
       verified.push(body!);
       return reply(body!.enterprise ? body : reformat(signedForm(body!)));
@@ -288,6 +289,7 @@ async function fakeNode(
     open,
     hashes,
     answer,
+    price,
     close: () => new Promise((r) => server.close(r)),
   };
 }
@@ -563,6 +565,52 @@ test('a plan holds no signed time: its message is stamped when it is executed', 
     await execute(settingsFor(node.base), signers, prepared);
     assert.ok(node.registered[0]!.body.timestamp > afterPlan);
     assert.ok(planned <= afterPlan);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a free v8 update is submitted and not paid: the network pays it', async () => {
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT } as PublishedSpec;
+  const node = await fakeNode(published);
+  Object.assign(node.price, { usd: 0, flux: 0, fluxDiscount: 0 });
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, app());
+    assert.equal(prepared.action, 'update');
+    assert.equal(prepared.free, true);
+    assert.equal(prepared.requiredFlux, 0);
+    assert.equal(prepared.funded, true);
+    const result = await execute(settingsFor(node.base), signers, prepared);
+    assert.deepEqual(
+      node.registered.map((r) => r.url),
+      ['/apps/appupdate'],
+    );
+    assert.equal(node.broadcast.length, 0);
+    assert.equal(result.txid, null);
+    assert.equal(result.paidFlux, 0);
+    assert.equal(result.messageHash, node.hashes[0]);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a v8 price below the chain floor is refused before anything is signed or paid', async () => {
+  const node = await fakeNode(null);
+  Object.assign(node.price, { usd: 0.0001, flux: 0.001, fluxDiscount: 0 });
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, app());
+    assert.equal(prepared.free, false);
+    assert.ok(prepared.consensusMinimumFlux! > 0.001);
+    assert.match(
+      prepared.warnings.join('\n'),
+      /consensus needs at least .* deploying would be refused/,
+    );
+    await assert.rejects(
+      execute(settingsFor(node.base), signers, prepared),
+      /quoted 0\.001 FLUX, below the .* FLUX consensus accepts; nothing was signed or paid/,
+    );
+    assert.equal(node.registered.length, 0);
+    assert.equal(node.broadcast.length, 0);
   } finally {
     await node.close();
   }
