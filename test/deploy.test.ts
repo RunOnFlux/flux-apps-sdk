@@ -310,7 +310,7 @@ const PAYER = generateIdentity();
 const OTHER_ADDRESS = generateIdentity().fluxAddress;
 const signers: Signers = {
   owner: ownerSignerFromWif(OWNER.wif),
-  payer: paymentSignerFromWif(PAYER.wif),
+  payer: paymentSignerFromWif(PAYER.wif, MAINNET),
 };
 
 const app = () =>
@@ -476,7 +476,7 @@ test('execute refuses a payment signer other than the one the plan was funded fr
   const node = await fakeNode(null);
   try {
     const prepared = await plan(settingsFor(node.base), signers, app());
-    const other = { ...signers, payer: paymentSignerFromWif(generateIdentity().wif) };
+    const other = { ...signers, payer: paymentSignerFromWif(generateIdentity().wif, MAINNET) };
     await assert.rejects(execute(settingsFor(node.base), other, prepared), /nothing was paid/);
     assert.equal(node.broadcast.length, 0);
   } finally {

@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import utxolib from '@runonflux/utxo-lib';
+import { Chain } from '@runonflux/flux-spec';
 import { verifyBtcMessage } from '@runonflux/flux-spec-backend';
 import {
   generateIdentity,
   identityFromWif,
   ownerSignerFromWif,
+  paymentSignerFromWif,
   signMessage,
 } from '../src/signer.js';
 import { createSession, currentSession } from '../src/session.js';
@@ -54,4 +57,17 @@ test('a signer keeps one session, and another signer gets its own', async () => 
 
 test('an invalid WIF is rejected with a clear error', () => {
   assert.throws(() => identityFromWif('not-a-key'), /Not a valid WIF/);
+});
+
+test('a payment signer pays from one key in its chain’s address format', () => {
+  const id = generateIdentity();
+  const main = paymentSignerFromWif(id.wif, Chain.MAIN);
+  const harness = paymentSignerFromWif(id.wif, Chain.named('harness'));
+  const labnet = paymentSignerFromWif(id.wif, Chain.named('labnet'));
+  assert.equal(main.address, id.fluxAddress);
+  assert.equal(harness.address, id.fluxAddress);
+  assert.match(labnet.address, /^tm[1-9A-HJ-NP-Za-km-z]{33}$/);
+  const keyHash = (address: string) =>
+    utxolib.address.fromBase58Check(address).hash.toString('hex');
+  assert.equal(keyHash(labnet.address), keyHash(main.address));
 });

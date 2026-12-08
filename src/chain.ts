@@ -12,8 +12,8 @@
 import utxolib from '@runonflux/utxo-lib';
 import { appPaymentOutputs, type Chain } from '@runonflux/flux-spec';
 import type { UnsignedPayment } from './signer.js';
+import { addressNetwork } from './network.js';
 
-const NETWORK = utxolib.networks.flux;
 const TX_VERSION = 4; // sapling
 const TX_VERSION_GROUP_ID = 0x892f2085;
 const TX_EXPIRY_DELTA = 30; // blocks
@@ -205,7 +205,7 @@ export function draftPayment({
   if (fee > maxFeeSat)
     throw new Error(`Refusing to sign: fee ${fee} sat exceeds cap ${maxFeeSat} sat`);
 
-  const builder = new utxolib.TransactionBuilder(NETWORK, fee);
+  const builder = new utxolib.TransactionBuilder(addressNetwork(chain), fee);
   builder.setVersion(TX_VERSION);
   builder.setVersionGroupId(TX_VERSION_GROUP_ID);
   builder.setExpiryHeight(height + TX_EXPIRY_DELTA);

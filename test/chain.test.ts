@@ -85,7 +85,7 @@ test('the payment signer signs every input and leaves the outputs as drafted', a
   });
   const network = utxolib.networks.flux;
   const signed = utxolib.Transaction.fromHex(
-    await paymentSignerFromWif(payer.wif).signTransaction(draft.unsigned),
+    await paymentSignerFromWif(payer.wif, Chain.MAIN).signTransaction(draft.unsigned),
     network,
   );
   const unsigned = utxolib.Transaction.fromHex(draft.unsigned.hex, network);
@@ -109,5 +109,30 @@ test('a payment refuses a hash that is not a message hash', () => {
         height: 2925000,
       }),
     /hash must be 64 lowercase hex characters/,
+  );
+});
+
+test('a labnet payment is written in labnet addresses and signed on its network', async () => {
+  const labnet = Chain.named('labnet');
+  const payer = paymentSignerFromWif(generateIdentity().wif, labnet);
+  const hash = 'e'.repeat(64);
+  const draft = draftPayment({
+    chain: labnet,
+    payer: payer.address,
+    amountSat: 1e8,
+    hash,
+    utxos: [{ ...utxo(3e8), txid: 'b'.repeat(64) }],
+    height: 2662,
+  });
+  const network = utxolib.networks.fluxtestnet;
+  const signed = utxolib.Transaction.fromHex(await payer.signTransaction(draft.unsigned), network);
+  assert.ok(signed.ins.every((input) => input.script.length > 0));
+  assert.deepEqual(
+    signed.outs.slice(0, 2).map((out) => utxolib.address.fromOutputScript(out.script, network)),
+    ['tmRj9rspfGbyuhVZvupXNttvP4j9YmzWbkv', payer.address],
+  );
+  assert.equal(
+    Buffer.from(utxolib.script.nullData.output.decode(signed.outs[2]!.script)).toString('utf8'),
+    hash,
   );
 });
