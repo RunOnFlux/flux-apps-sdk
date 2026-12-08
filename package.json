@@ -1,6 +1,6 @@
 {
   "name": "@runonflux/flux-apps-sdk",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Deploy, pay for and manage apps on Flux: plan, sign, pay for and follow app deployments through the FluxOS API and a Flux explorer.",
   "license": "MIT",
   "repository": {
@@ -43,10 +43,10 @@
     "deploy"
   ],
   "dependencies": {
-    "@runonflux/flux-spec": "^2.0.0",
-    "@runonflux/flux-spec-backend": "^2.0.0",
-    "@runonflux/flux-spec-crypto": "^2.0.0",
-    "@runonflux/flux-spec-policy": "^2.0.0",
+    "@runonflux/flux-spec": "^3.0.0",
+    "@runonflux/flux-spec-backend": "^3.0.0",
+    "@runonflux/flux-spec-crypto": "^3.0.0",
+    "@runonflux/flux-spec-policy": "^3.0.0",
     "@runonflux/utxo-lib": "1.0.5"
   },
   "devDependencies": {
