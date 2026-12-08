@@ -7,15 +7,18 @@
  *
  *   Flux ID (ZelID)  a Bitcoin-style P2PKH address ("1..."), derived from a
  *                    secp256k1 key. Owns apps, signs messages and sessions.
- *   Payment address  a Flux transparent address ("t1...") from a second key.
+ *   Payment address  a Flux transparent address from a second key, in its
+ *                    chain's format ("t1..." on mainnet, "tm..." on labnet).
  *                    Holds FLUX and pays deployment fees.
  *
- * Both use the same WIF encoding (version byte 0x80), so one WIF can be read
- * as either identity; which role it plays is decided by the caller.
+ * Both read the same mainnet WIF encoding (version byte 0x80), so one WIF can
+ * be read as either identity; which role it plays is decided by the caller.
  */
 
 import utxolib from '@runonflux/utxo-lib';
+import type { Chain } from '@runonflux/flux-spec';
 import { privateKeyFromWif, signBtcMessage } from '@runonflux/flux-spec-crypto';
+import { addressNetwork } from './network.js';
 
 export interface OwnerSigner {
   /** The Flux ID (ZelID) that owns the app: a Bitcoin-style address ("1..."). */
@@ -32,7 +35,7 @@ export interface UnsignedPayment {
 }
 
 export interface PaymentSigner {
-  /** The Flux transparent address ("t1...") that holds the FLUX and takes the change. */
+  /** The Flux transparent address, in its chain's format, that holds the FLUX and takes the change. */
   readonly address: string;
   /** The payment with every input signed SIGHASH_ALL, hex. */
   signTransaction(payment: UnsignedPayment): Promise<string>;
@@ -43,7 +46,7 @@ export interface Identity {
   publicKey: string;
   /** Flux ID / ZelID: the app owner address ("1..."). */
   zelid: string;
-  /** Flux transparent address ("t1..."), the one that can hold FLUX. */
+  /** Flux transparent address on mainnet ("t1..."), the one that can hold FLUX. */
   fluxAddress: string;
 }
 
@@ -91,15 +94,17 @@ export function ownerSignerFromWif(wif: string): OwnerSigner {
   };
 }
 
-/** A payment signer for a key the caller holds. */
-export function paymentSignerFromWif(wif: string): PaymentSigner {
-  const keyPair = keyPairFromWif(wif);
+/** A payment signer for a key the caller holds, paying on `chain`. */
+export function paymentSignerFromWif(wif: string, chain: Chain): PaymentSigner {
+  const network = addressNetwork(chain);
+  const key = keyPairFromWif(wif);
+  const keyPair = new utxolib.ECPair(key.d, null, { network, compressed: key.compressed });
   return {
     address: keyPair.getAddress(),
     signTransaction: async ({ hex, inputValues }) => {
       const builder = utxolib.TransactionBuilder.fromTransaction(
-        utxolib.Transaction.fromHex(hex, FLUX),
-        FLUX,
+        utxolib.Transaction.fromHex(hex, network),
+        network,
       );
       inputValues.forEach((value, index) => {
         builder.sign(index, keyPair, undefined, utxolib.Transaction.SIGHASH_ALL, value);

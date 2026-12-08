@@ -30,7 +30,7 @@ declare const spec: SpecDocument; // the complete specification, owned by the ow
 const settings = { chain: Chain.named('main'), ...MAINNET_ENDPOINTS };
 const signers = {
   owner: ownerSignerFromWif(process.env.FLUX_ID_PRIVATE_KEY!),
-  payer: paymentSignerFromWif(process.env.FLUX_PAYMENT_PRIVATE_KEY!),
+  payer: paymentSignerFromWif(process.env.FLUX_PAYMENT_PRIVATE_KEY!, settings.chain),
 };
 
 const prepared = await plan(settings, signers, spec); // nothing signed or spent
@@ -93,7 +93,7 @@ This package holds no private key. A deployment takes two signers:
 - **owner** (`OwnerSigner`): the app owner's Flux ID. It signs the registration message and the FluxOS session.
 - **payer** (`PaymentSigner`): a Flux transparent address. This package drafts the payment unsigned and the signer signs every input.
 
-`ownerSignerFromWif` and `paymentSignerFromWif` sign with keys the caller holds. A wallet supplies its own implementation of the two interfaces.
+`ownerSignerFromWif` and `paymentSignerFromWif` sign with keys the caller holds; the payment signer pays on the chain it is given, in that chain's address format. A wallet supplies its own implementation of the two interfaces.
 
 ## Settings
 

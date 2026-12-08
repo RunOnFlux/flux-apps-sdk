@@ -15,9 +15,19 @@ declare module '@runonflux/utxo-lib' {
     toWIF(): string;
   }
 
-  export const networks: { flux: Network; bitcoin: Network; [name: string]: Network };
+  export const networks: {
+    flux: Network;
+    fluxtestnet: Network;
+    bitcoin: Network;
+    [name: string]: Network;
+  };
 
   export const ECPair: {
+    new (
+      d: ECPairInstance['d'],
+      Q: null,
+      options: { network: Network; compressed: boolean },
+    ): ECPairInstance;
     fromWIF(wif: string, network?: Network): ECPairInstance;
     makeRandom(options?: { network?: Network; compressed?: boolean }): ECPairInstance;
   };
@@ -56,5 +66,7 @@ declare module '@runonflux/utxo-lib' {
 
   export const address: {
     fromOutputScript(script: Buffer, network?: Network): string;
+    toOutputScript(address: string, network?: Network): Buffer;
+    fromBase58Check(address: string): { hash: Buffer; version: number };
   };
 }
