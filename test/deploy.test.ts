@@ -298,8 +298,6 @@ function settingsFor(base: string, chain = MAINNET): FluxAppsSettings {
     apiUrl: base,
     nodeUrl: base,
     explorerUrls: [base],
-    statsUrl: base,
-    ratesUrl: base,
     requestTimeoutMs: 60000,
   };
 }

@@ -317,8 +317,6 @@ function settingsFor({ apiUrl, nodeUrl }: { apiUrl: string; nodeUrl?: string }):
     apiUrl,
     nodeUrl,
     explorerUrls: [apiUrl],
-    statsUrl: apiUrl,
-    ratesUrl: apiUrl,
     requestTimeoutMs: 60000,
   };
 }
