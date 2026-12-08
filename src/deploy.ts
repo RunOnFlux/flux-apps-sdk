@@ -32,7 +32,7 @@ import {
   DEFAULT_LIFETIME_SECONDS,
   PricingModel,
   TRANSPORT_ATTESTATION_MAX_AGE_MS,
-  TRANSPORT_PURPOSE,
+  APP_EVENT_TYPE,
   VIEW_MECHANISM,
   ValidationPurpose,
   appEventFor,
@@ -429,20 +429,36 @@ export function messageHashOf(message: AppMessage, signature: string): string {
   );
 }
 
-/** The message for `prepared`'s spec signed at `timestamp`, sealed on `node` when the spec is private. */
+/**
+ * The message for `fields`'s spec signed at `timestamp`, sealed on `node` when
+ * the spec is private: a registration, or an update of the published app,
+ * built at `height`, that keeps its term unless it extends it.
+ */
 async function messageAt(
   settings: FluxAppsSettings,
   node: FluxClient,
-  fields: { action: Plan['action']; spec: AppSpec; extend: boolean; sealKey?: string | undefined },
+  fields: {
+    spec: AppSpec;
+    extend: boolean;
+    previous: PublishedSpec | null;
+    height: number;
+    sealKey?: string | undefined;
+  },
   timestamp: number,
 ): Promise<AppMessage> {
   const seal = await sealOn(node, fields.spec, settings.chain, fields.sealKey);
+  const sealed = seal ? { seal } : {};
+  if (!fields.previous) {
+    return appEventFor({ type: APP_EVENT_TYPE.REGISTER, spec: fields.spec, timestamp, ...sealed });
+  }
   return appEventFor({
-    type: fields.action === 'update' ? TRANSPORT_PURPOSE.UPDATE : TRANSPORT_PURPOSE.REGISTER,
+    type: APP_EVENT_TYPE.UPDATE,
     spec: fields.spec,
     timestamp,
     extend: fields.extend,
-    ...(seal ? { seal } : {}),
+    updating: RegisteredSpec.deserialize(fields.previous, { chain: settings.chain }),
+    height: fields.height,
+    ...sealed,
   });
 }
 
@@ -453,7 +469,7 @@ async function verifyOn(node: FluxClient, spec: AppSpec, message: AppMessage): P
     return;
   }
   await node.post(
-    message.type === TRANSPORT_PURPOSE.UPDATE
+    message.type === APP_EVENT_TYPE.UPDATE
       ? '/apps/verifyappupdatespecifications'
       : '/apps/verifyappregistrationspecifications',
     message.verifyRequest(),
@@ -559,7 +575,7 @@ export async function check(
         const candidate = await messageAt(
           settings,
           attempt,
-          { action, spec, extend, sealKey },
+          { spec, extend, previous, height, sealKey },
           plannedAt,
         );
         await verifyOn(attempt, spec, candidate);
@@ -698,10 +714,15 @@ export async function execute(
 
   const { node, spec } = prepared;
   const unified = spec.pricingModel === PricingModel.UNIFIED;
-  const timestamp = Date.now();
-  const message = await messageAt(settings, node, prepared, timestamp);
-
   const lb = api(settings);
+  // The height the message keeps its term from: read last, so the network
+  // finds the app's end where the message put it.
+  const { blocks: height } = await lb.get<{ blocks: number }>('/daemon/getinfo', {
+    timeoutMs: 20000,
+  });
+  const timestamp = Date.now();
+  const message = await messageAt(settings, node, { ...prepared, height }, timestamp);
+
   let amountSat: number;
   let paidUsd: number | null;
   let payBy: number | null = null;

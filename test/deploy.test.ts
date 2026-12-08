@@ -665,6 +665,22 @@ test('an update buys a new term only when asked to', async () => {
   }
 });
 
+test('a v8 update keeps the end of the term it replaces unless it extends it', async () => {
+  const term = (app() as { expire: number }).expire;
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT - 1000 } as PublishedSpec;
+  const node = await fakeNode(published);
+  try {
+    await plan(settingsFor(node.base), signers, app());
+    await plan(settingsFor(node.base), signers, app(), { extend: true });
+    assert.deepEqual(
+      node.verified.map((spec) => (spec as { expire?: number }).expire),
+      [term - 1000, term],
+    );
+  } finally {
+    await node.close();
+  }
+});
+
 test('a private v9 spec is not sent to a transport key the network did not attest', async () => {
   const node = await unifiedNode();
   try {
