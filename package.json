@@ -1,6 +1,6 @@
 {
   "name": "@runonflux/flux-apps-sdk",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Deploy, pay for and manage apps on Flux: plan, sign, pay for and follow app deployments through the FluxOS API and a Flux explorer.",
   "license": "MIT",
   "repository": {
