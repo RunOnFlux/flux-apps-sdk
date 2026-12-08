@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
-import { appEventFor } from '@runonflux/flux-spec';
+import { APP_EVENT_TYPE, appEventFor } from '@runonflux/flux-spec';
 import { FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
 import { messageHashOf, pickInstance } from '../src/deploy.js';
 import { agreedAppPublicKey } from '../src/enterprise.js';
@@ -56,17 +56,18 @@ test("pickInstance only targets one of the app's own instances", () => {
 });
 
 test('messageHashOf reproduces the hash the network gave a real app message', async () => {
-  const message = await appEventFor({
-    type: onChain.type,
-    spec: FluxAppSpecV8.deserialize(onChain.appSpecifications, { chain: MAINNET }),
-    timestamp: onChain.timestamp,
-  });
+  const spec = FluxAppSpecV8.deserialize(onChain.appSpecifications, { chain: MAINNET });
+  // The message bought the term its spec states: an update that extends.
+  const renewal = {
+    type: APP_EVENT_TYPE.UPDATE,
+    spec,
+    extend: true,
+    updating: { spec, expiresAtHeight: null },
+    height: 3096903,
+  } as const;
+  const message = await appEventFor({ ...renewal, timestamp: onChain.timestamp });
   assert.equal(messageHashOf(message, onChain.signature), onChain.hash);
-  const later = await appEventFor({
-    type: onChain.type,
-    spec: FluxAppSpecV8.deserialize(onChain.appSpecifications, { chain: MAINNET }),
-    timestamp: onChain.timestamp + 1,
-  });
+  const later = await appEventFor({ ...renewal, timestamp: onChain.timestamp + 1 });
   assert.notEqual(messageHashOf(later, onChain.signature), onChain.hash);
 });
 
