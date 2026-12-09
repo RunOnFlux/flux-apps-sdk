@@ -518,7 +518,9 @@ function unifiedQuote(price: UnifiedPrice, spec: AppSpec, height: number): Quote
  * flux-spec judges it at the chain's current height and throws its
  * ValidationError when it is refused. With `private` it is validated as a
  * private spec and every message for it is sealed for the network. `extend`
- * has an update buy a new term.
+ * has an update buy a new term. `transferTo` makes the update hand the app to
+ * that Flux ID: the spec names it as owner, and `owner`, the owner on record,
+ * signs.
  */
 export async function check(
   settings: FluxAppsSettings,
@@ -527,14 +529,16 @@ export async function check(
   options: {
     private?: boolean | undefined;
     extend?: boolean | undefined;
+    transferTo?: string | undefined;
     log?: (m: string) => void;
   } = {},
 ): Promise<Check> {
-  const { log = () => {} } = options;
+  const { log = () => {}, transferTo } = options;
   const isPrivate = options.private === true;
   const lb = api(settings);
+  const signer = fluxIdOf(owner);
 
-  const document: SpecDocument = { ...input, owner: fluxIdOf(owner) };
+  const document: SpecDocument = { ...input, owner: transferTo ?? signer };
   const { blocks: height } = await lb.get<{ blocks: number }>('/daemon/getinfo', {
     timeoutMs: 20000,
   });
@@ -549,7 +553,16 @@ export async function check(
     selectNodes(settings, { arcane: isPrivate, log }),
   ]);
   const action = previous ? 'update' : 'register';
-  if (previous && previous.owner !== document.owner) {
+  if (transferTo !== undefined) {
+    if (!previous)
+      throw new Error(`${document.name} is not registered, so it cannot be transferred.`);
+    if (previous.owner !== signer) {
+      throw new Error(
+        `${document.name} is owned by ${previous.owner}; only that Flux ID can transfer it.`,
+      );
+    }
+    if (transferTo === signer) throw new Error(`${document.name} is already owned by ${signer}.`);
+  } else if (previous && previous.owner !== document.owner) {
     throw new Error(
       `${document.name} is already registered on the network by ${previous.owner}. Pick another name.`,
     );
@@ -657,6 +670,7 @@ export async function plan(
   options: {
     private?: boolean | undefined;
     extend?: boolean | undefined;
+    transferTo?: string | undefined;
     log?: (m: string) => void;
   } = {},
 ): Promise<Plan> {

@@ -44,6 +44,7 @@ await waitForApp(settings, spec.name, { txid: result.txid });
 - `execute` stamps the message's time, prices it at that time and refuses, before anything is signed, a price above `maxFlux`. Then it signs, submits and pays. A version 1 to 8 spec is paid the network's display price; a free update (quoted 0) is submitted and not paid, since the network pays it, and `txid` is null.
 - `waitForApp` follows the message until the network accepts it and its instances run. On a timeout it returns its progress, so a caller can call it again.
 - `{ extend: true }` has an update buy a new term; a registration always does.
+- `{ transferTo: fluxId }` has an update hand the app to that Flux ID: the spec names it as owner and the owner on record signs. A private app is sealed to the new owner's key.
 
 ## Private apps
 
