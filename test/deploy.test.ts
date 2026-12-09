@@ -594,6 +594,87 @@ test('a free v8 update is submitted and not paid: the network pays it', async ()
   }
 });
 
+test('a transfer is an update naming the new owner, signed by the owner on record', async () => {
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT } as PublishedSpec;
+  const node = await fakeNode(published);
+  const next = generateIdentity();
+  try {
+    const prepared = await plan(settingsFor(node.base), signers, app(), { transferTo: next.zelid });
+    assert.equal(prepared.action, 'update');
+    assert.equal(prepared.cleartext.owner, next.zelid);
+    assert.equal(node.verified[0]!.owner, next.zelid);
+    await execute(settingsFor(node.base), signers, prepared);
+    const [{ url, body, zelidauth }] = node.registered as [
+      { url: string; body: Message; zelidauth: string },
+    ];
+    assert.equal(url, '/apps/appupdate');
+    assert.equal(body.appSpecification.owner, next.zelid);
+    assert.equal(JSON.parse(zelidauth).zelid, OWNER.zelid);
+  } finally {
+    await node.close();
+  }
+});
+
+test("a transfer is refused for an app that is not registered, not the signer's, or already the new owner's", async () => {
+  const stranger = generateIdentity();
+  const unregistered = await fakeNode(null);
+  const theirs = await fakeNode({
+    ...app(),
+    owner: stranger.zelid,
+    hash: 'b'.repeat(64),
+    height: HEIGHT,
+  } as PublishedSpec);
+  const ours = await fakeNode({ ...app(), hash: 'c'.repeat(64), height: HEIGHT } as PublishedSpec);
+  try {
+    await assert.rejects(
+      plan(settingsFor(unregistered.base), signers, app(), { transferTo: stranger.zelid }),
+      /vault is not registered, so it cannot be transferred/,
+    );
+    await assert.rejects(
+      plan(settingsFor(theirs.base), signers, app(), { transferTo: generateIdentity().zelid }),
+      new RegExp(`vault is owned by ${stranger.zelid}; only that Flux ID can transfer it`),
+    );
+    await assert.rejects(
+      plan(settingsFor(ours.base), signers, app(), { transferTo: OWNER.zelid }),
+      new RegExp(`vault is already owned by ${OWNER.zelid}`),
+    );
+    await assert.rejects(
+      plan(settingsFor(theirs.base), signers, app()),
+      new RegExp(`vault is already registered on the network by ${stranger.zelid}`),
+    );
+    for (const node of [unregistered, theirs, ours]) assert.deepEqual(node.registered, []);
+  } finally {
+    await Promise.all([unregistered.close(), theirs.close(), ours.close()]);
+  }
+});
+
+test('a private v8 transfer is sealed to the key the node gives the new owner', async () => {
+  const published = {
+    ...app(),
+    compose: [],
+    contacts: [],
+    enterprise: 'c2VhbGVk',
+    hash: 'd'.repeat(64),
+    height: HEIGHT,
+  } as unknown as PublishedSpec;
+  const node = await fakeNode(published);
+  const next = generateIdentity();
+  try {
+    const cleartext = app();
+    await check(settingsFor(node.base), signers.owner, cleartext, {
+      private: true,
+      transferTo: next.zelid,
+    });
+    const keyAsked = node.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
+    assert.ok(keyAsked.some((body) => body.owner === next.zelid && body.name === 'vault'));
+    const [submitted] = node.verified;
+    assert.equal(submitted!.owner, next.zelid);
+    assert.deepEqual(node.open(submitted!.enterprise).compose, cleartext.compose);
+  } finally {
+    await node.close();
+  }
+});
+
 test('a v8 price below the chain floor is refused before anything is signed or paid', async () => {
   const node = await fakeNode(null);
   Object.assign(node.price, { usd: 0.0001, flux: 0.001, fluxDiscount: 0 });
